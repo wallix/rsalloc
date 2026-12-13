@@ -3227,9 +3227,10 @@ pub extern "C" fn mi_option_is_enabled(option: c_int) -> bool {
 fn option_store(option: c_int, value: i64, default: bool) {
     let option = option_index(option);
     if option == options::DESTROY_ON_EXIT {
-        // SAFETY: the C caller's word, as upstream's: under the option,
-        // `mi_process_done` (and, for 1, the exit hook) may release every
-        // heap; the program uses no block afterwards.
+        // SAFETY: As in upstream, the C caller guarantees the contract of
+        // `process::process_done` on explicit calls to `mi_process_done`
+        // for any nonzero value. For 1 or a negative value, that guarantee
+        // also covers the exit hook, if installed.
         unsafe { process::set_destroy_on_exit(value, default) };
     } else if default {
         options::option_set_default(option, value);

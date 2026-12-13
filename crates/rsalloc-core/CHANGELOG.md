@@ -36,6 +36,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `i64::MIN` and stores it as `i64::MIN + 1`, except that options measured
   in KiB still map negative inputs to 0. Any negative `purge_delay`
   disables purging.
+- The safety contract of `process::set_destroy_on_exit` applies to every
+  nonzero value. Negative values enable teardown at exit just like 1.
 
 ## [0.1.0]
 

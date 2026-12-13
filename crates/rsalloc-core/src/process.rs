@@ -135,10 +135,11 @@ extern "C" fn auto_process_done() {
 /// [`crate::options::option_set`] refuses.
 ///
 /// # Safety
-/// For a value of 1 or more, the caller vouches for the contract of
-/// [`process_done`] at every point it may run from now on: its explicit
-/// calls, and for a value of 1 the exit hook, when other threads must have
-/// left the allocator and nothing may use a block afterwards.
+/// For any nonzero value, the caller must uphold the [`process_done`]
+/// contract on every subsequent explicit call. For 1 or a negative value,
+/// the contract also applies when the exit hook runs, if installed.
+/// No other thread may be in the allocator during teardown, and no block
+/// may be used afterwards.
 pub unsafe fn set_destroy_on_exit(value: i64, default: bool) {
     if default {
         crate::options::set_default_raw(DESTROY_ON_EXIT, value);
