@@ -402,28 +402,49 @@ fn padding_keeps_the_size_asked_for() {
 }
 
 /// Under `secure` a freed block is zeroed, and its page's free blocks are
-/// reused once an eighth of the page is free.
+/// available for reuse. The next batch must reuse at least one.
 #[cfg(feature = "secure")]
 #[test]
 fn freed_blocks_are_zeroed_and_reused_later() {
     setup();
-    let v: Vec<*mut u8> = (0..4096).map(|_| malloc(40)).collect();
+    // A heap of the test's own: no other thread allocates in its pages.
+    let h = crate::heap::HeapHandle::new().expect("a heap");
+    let heap = h.heap();
+    let v: Vec<*mut u8> = (0..4096).map(|_| heap_malloc(heap, 40)).collect();
     for &p in &v {
         fill(p, 40, 0xa5);
     }
-    for &p in &v {
+    // Keep the first block on each page live. An empty page can return to
+    // its arena, where another thread can decommit it during a purge or
+    // another heap can claim it.
+    let mut pages: Vec<*const Page> = Vec::new();
+    let (kept, freed): (Vec<*mut u8>, Vec<*mut u8>) = v.iter().partition(|&&p| {
+        let page: *const Page = page_of_ptr(p);
+        let first = !pages.contains(&page);
+        if first {
+            pages.push(page);
+        }
+        first
+    });
+    assert!(pages.len() >= 2 && kept.len() == pages.len());
+    for &p in &freed {
         // SAFETY: allocated above, freed once.
         unsafe { free(p) };
-        // SAFETY: the bytes past the link word of a freed block, which the
-        // test still owns the memory of (no allocation in between).
+        // SAFETY: the live block keeps the page mapped. Only this test
+        // allocates from the heap, so the bytes past the link word stay
+        // unchanged between free and check.
         assert!(check(p.wrapping_add(8), 32, 0), "not zeroed");
     }
-    let w: Vec<*mut u8> = (0..4096).map(|_| malloc(40)).collect();
-    assert!(w.iter().any(|q| v.contains(q)), "freed blocks never reused");
-    for q in w {
+    let w: Vec<*mut u8> = (0..4096).map(|_| heap_malloc(heap, 40)).collect();
+    assert!(
+        w.iter().any(|q| freed.contains(q)),
+        "freed blocks never reused"
+    );
+    for q in w.into_iter().chain(kept) {
         // SAFETY: allocated above, freed once.
         unsafe { free(q) };
     }
+    h.delete();
 }
 
 /// `errno` is `code` where the target lets it be read.
