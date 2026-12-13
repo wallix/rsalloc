@@ -22,7 +22,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
-  TASK_VERSION: v4.16.0
+  TASK_VERSION: v4.16.1
 
 # Actions are SHA-pinned: a moved tag must not change what CI runs.
 # checkout 11d5960a = v4.2.2 · cache 0057852b = v4. Bump deliberately.
@@ -101,10 +101,10 @@ jobs:
         include:
           - os: windows-2025
             archive: task-windows-x86_64.zip
-            sha256: b35423756cd093850126c52a4e86b7e264ebae115aeaa5240e8df0851b37dcaf
+            sha256: 5aab50042177c6264dbd58740f787291d00f4aca1d8035b9fb6b79d0bcf7de21
           - os: macos-15
             archive: task-macos-aarch64.tar.gz
-            sha256: 71f6887f4bcc3b5b2bb259d3d10cfc614a22e1edbe10e578fc9b4590b72196c5
+            sha256: 96f5ed2be8a27829aff9c1fde4bd2f0dd3194b9141311ac6b48440174b235b4a
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
@@ -133,8 +133,5 @@ jobs:
           esac
           echo "$RUNNER_TEMP/task-bin" >> "$GITHUB_PATH"
 
-      # Git Bash on Windows: under pwsh the environment spells PATH `Path`,
-      # and task-rs then finds no command (`command not found: cargo`).
       - name: task ci:native
-        shell: bash
         run: task ci:native

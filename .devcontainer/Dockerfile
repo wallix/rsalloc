@@ -117,8 +117,8 @@ RUN PIPX_HOME=/opt/pipx PIPX_BIN_DIR=/usr/local/bin pipx install "semgrep==${SEM
 # `task` (WALLIX task-rs) runs Taskfile.yml. The release archive, verified
 # against its published SHA-256. .github/workflows/quality.yml installs the
 # same release on the Windows and macOS runners.
-ARG TASK_VERSION=v4.16.0
-ARG TASK_SHA256=459549a6615fc40a98001c3fd00032ca99ea0fe80927a781926fe63240094914
+ARG TASK_VERSION=v4.16.1
+ARG TASK_SHA256=3f479e23a24d8d51ed63a852294128c48d768b06ec5adcb18a4cae885b24ebd3
 RUN curl --proto '=https' --tlsv1.2 -sSfL \
         "https://github.com/wallix/task-rs/releases/download/${TASK_VERSION}/task-linux-x86_64.tar.gz" \
         -o /tmp/task.tar.gz \

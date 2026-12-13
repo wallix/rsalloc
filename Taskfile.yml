@@ -65,9 +65,6 @@ tasks:
       - task: fuzz:smoke
       - task: miri:all
 
-  # Every task this reaches runs on Windows, where task-rs mis-joins a
-  # `sources` pattern onto the drive-letter checkout path ("./D:\...") and
-  # fails: none of them has `sources`. cargo skips unchanged work anyway.
   ci:native:
     desc: 'CI: the Windows and macOS runners (fmt, lint, test; the Linux-only tests skip themselves)'
     cmds:
@@ -89,6 +86,12 @@ tasks:
 
   fmt:check:
     desc: Check that all sources are formatted
+    sources: &rust-sources
+      - crates/**/*
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - .cargo/config.toml
     cmds:
       - cargo fmt --all --check
 
@@ -102,12 +105,14 @@ tasks:
   lint:clippy:
     desc: Clippy on the workspace, all targets, all features, warnings are errors
     deps: [oracle:submodule]
+    sources: *rust-sources
     cmds:
       - cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   lint:check:
     desc: cargo check of the workspace with default features
     deps: [oracle:submodule]
+    sources: *rust-sources
     cmds:
       - cargo check --workspace --all-targets --locked
 
@@ -115,6 +120,7 @@ tasks:
   # build, and a feature that only compiles beside another rots unseen.
   lint:features:
     desc: Clippy on rsalloc-core with each optional feature alone
+    sources: *rust-sources
     cmds:
       - for: [secure, debug_checks, guarded]
         cmd: cargo clippy -p rsalloc-core --all-targets --features {{ ITEM }} --locked -- -D warnings
@@ -260,12 +266,7 @@ tasks:
 
   check:windows:
     desc: cargo check of the workspace for x86_64-pc-windows-msvc
-    sources: &rust-sources
-      - crates/**/*
-      - Cargo.toml
-      - Cargo.lock
-      - rust-toolchain.toml
-      - .cargo/config.toml
+    sources: *rust-sources
     cmds:
       - cargo check --workspace --locked --target x86_64-pc-windows-msvc
 
