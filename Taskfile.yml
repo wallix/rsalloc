@@ -183,13 +183,14 @@ tasks:
   # IA-32 emulation (CI's runners do); elsewhere register qemu-i386 with
   # binfmt_misc, which also covers the tests that re-execute themselves.
   test:32bit:
-    desc: 'rsalloc-core on i686 (the 32-bit geometry): tests (default and secure) and clippy'
+    desc: 'rsalloc-core on i686 (the 32-bit geometry): tests (default and secure) and clippy; the C ABI tests where long is 32 bits'
     platforms: [linux]
     env:
       CARGO_TARGET_DIR: target/cfg/i686
     cmds:
       - cargo test -p rsalloc-core --locked --target i686-unknown-linux-musl
       - cargo test -p rsalloc-core --locked --target i686-unknown-linux-musl --features secure
+      - cargo test -p rsalloc-ffi --lib --locked --target i686-unknown-linux-musl
       - cargo clippy -p rsalloc-core --all-targets --locked --target i686-unknown-linux-musl -- -D warnings
 
   # On musl, std registers TLS destructors through a pthread key. If the

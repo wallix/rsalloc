@@ -143,6 +143,13 @@ run_case "the environment parses LONG_MIN" \
   's/0i64\.checked_sub_unsigned\(mag\)\?/-(i64::try_from(mag).ok()?)/' \
   "--test profile the_profile_decides_the_purge_delay"
 
+# --- mi_option_get where `long` is 32 bits ----------------------------------
+# Swapping the bounds makes a value below LONG_MIN read back as LONG_MAX.
+run_case "mi_option_get saturates to a long" \
+  "crates/rsalloc-ffi/src/lib.rs" \
+  's/unwrap_or\(if v < 0 \{ min \} else \{ max \}\)/unwrap_or(if v < 0 { max } else { min })/' \
+  "--lib tests::an_option_value_saturates_to_a_long" "" "-p rsalloc-ffi"
+
 # --- options 64-bit atomics on a target without them -----------------------
 # Forwarding the caller's Ordering to 32-bit halves aborts on AcqRel.
 run_case "split64 normalises orderings" \

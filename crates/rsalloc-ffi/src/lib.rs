@@ -3265,12 +3265,22 @@ pub extern "C" fn mi_option_set_enabled_default(option: c_int, enable: bool) {
 
 /// `long mi_option_get(mi_option_t option)`.
 ///
-/// `c_long` is `i64` on LP64 unix and `i32` on Windows: the casts are no-ops
-/// on one and narrowing on the other.
+/// `c_long` is `i64` on LP64 Unix and `i32` on Windows and i686.
+/// Out-of-range values saturate because truncation can turn a negative
+/// `purge_delay` positive.
 #[unsafe(no_mangle)]
-#[allow(clippy::unnecessary_cast, clippy::cast_lossless)]
 pub extern "C" fn mi_option_get(option: c_int) -> c_long {
-    options::option_get(option_index(option)) as c_long
+    saturate(
+        options::option_get(option_index(option)),
+        c_long::MIN,
+        c_long::MAX,
+    )
+}
+
+/// `v` in a narrower or equal integer type, saturated to `min` or `max`
+/// when it does not fit.
+fn saturate<L: TryFrom<i64>>(v: i64, min: L, max: L) -> L {
+    L::try_from(v).unwrap_or(if v < 0 { min } else { max })
 }
 
 /// `long mi_option_get_clamp(mi_option_t option, long min, long max)`.
@@ -3731,6 +3741,32 @@ mod tests {
     fn version_is_v3_7_2() {
         assert_eq!(mi_version(), 30702);
         assert_eq!(rsalloc_version(), 30702);
+    }
+
+    /// Values outside the range of a 32-bit `long` keep their sign.
+    #[test]
+    fn an_option_value_saturates_to_a_long() {
+        let s = |v| saturate::<i32>(v, i32::MIN, i32::MAX);
+        assert_eq!(s(i64::MIN + 1), i32::MIN);
+        assert_eq!(s(-3_000_000_000), i32::MIN);
+        assert_eq!(s(3_000_000_000), i32::MAX);
+        assert_eq!(s(-5), -5);
+        assert_eq!(s(5), 5);
+        assert!(saturate(i64::MIN + 1, c_long::MIN, c_long::MAX) < 0);
+    }
+
+    /// `task test:32bit` exercises `mi_option_get` with a 32-bit `long`.
+    /// A negative `max_warnings` only lifts the warning cap.
+    #[test]
+    fn mi_option_get_keeps_the_sign_of_a_wide_value() {
+        const MAX_WARNINGS: usize = 20;
+        let option = MAX_WARNINGS as c_int;
+        options::option_set(MAX_WARNINGS, i64::MIN);
+        assert!(mi_option_get(option) < 0);
+        options::option_set(MAX_WARNINGS, 3_000_000_000);
+        assert!(mi_option_get(option) > 0);
+        options::option_set(MAX_WARNINGS, 32);
+        assert_eq!(mi_option_get(option), 32);
     }
 
     #[test]
