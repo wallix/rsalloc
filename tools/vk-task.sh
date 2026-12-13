@@ -8,7 +8,10 @@
 # is `dev` booted on a Debian kernel (tools/vk-ia32.Dockerfile), for
 # `task test:32bit`: virtkit's kernel cannot exec i386 binaries. The same
 # environment as the docker invocation of AGENTS.md: HOME=/tmp, CARGO_HOME
-# and the build under target/. VK_CPUS and VK_MEM size the guest.
+# and the build under target/. VK_CPUS and VK_MEM size the guest. The
+# VK_MEM default is the larger of 16G and 2G per CPU, capped at half
+# the host's memory rounded down to whole GiB. nextest can run one Miri
+# interpreter per CPU. At 700M each, 48 interpreters exceed 16G.
 #
 # In a linked worktree the .git file names the common git dir by its host
 # path; it is shared read-only at that same path so git (and the oracle
@@ -42,8 +45,19 @@ case "$common" in
     *) vols=(-v "$common:$common:ro") ;;
 esac
 
+cpus=${VK_CPUS:-host}
+if [ -z "${VK_MEM:-}" ]; then
+    n=$cpus
+    [ "$n" = host ] && n=$(nproc)
+    host_g=$(awk '/^MemTotal:/ { print int($2 / 2097152) }' /proc/meminfo)
+    g=$((2 * n))
+    [ "$g" -lt 16 ] && g=16
+    [ "$g" -gt "$host_g" ] && g=$host_g
+    VK_MEM=${g}G
+fi
+
 exec vk run -q "${files[@]}" --target "$target" "${kernel[@]}" \
-    --cpus "${VK_CPUS:-host}" --mem "${VK_MEM:-16G}" --net \
+    --cpus "$cpus" --mem "$VK_MEM" --net \
     --workdir "$root" "${vols[@]}" \
     --env HOME=/tmp --env CARGO_HOME=/work/target/.cargo-home \
     --env GIT_CONFIG_COUNT=1 --env GIT_CONFIG_KEY_0=safe.directory \
