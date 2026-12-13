@@ -1,0 +1,45 @@
+[package]
+name = "rsalloc"
+description = "A Rust port of mimalloc v3.7.2 with a global allocator, thread-owned heaps and optional Allocator trait support."
+documentation = "https://docs.rs/rsalloc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+keywords.workspace = true
+categories.workspace = true
+readme = "README.md"
+include = ["src/**", "tests/**", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE"]
+
+[dependencies]
+# A published crate needs a VERSION alongside the path: the path is what the
+# workspace builds against, the version is what crates.io resolves.
+rsalloc-core = { path = "../rsalloc-core", version = "0.1.0", default-features = false }
+
+[features]
+# Mirrors the core's. Default-on; a firmware takes `default-features = false`
+# and gets the single-heap no_std profile. This crate's own source is
+# `no_std`; only the dependency's default features select `std`.
+default = ["std"]
+std = ["rsalloc-core/std"]
+debug_checks = ["rsalloc-core/debug_checks"]
+profile = ["rsalloc-core/profile"]
+secure = ["rsalloc-core/secure"]
+guarded = ["rsalloc-core/guarded"]
+stats = ["rsalloc-core/stats"]
+stats_detailed = ["rsalloc-core/stats_detailed"]
+# `core::alloc::Allocator` for `RsAlloc` and `Heap`. The trait is stable
+# from Rust 1.100, which is above this crate's `rust-version`, so it is opt-in:
+# without the feature the crate builds on its declared minimum, and with it an
+# older compiler stops at `use of unstable library feature 'allocator_api'`.
+# It becomes unconditional when the minimum reaches 1.100.
+allocator-api = []
+
+[package.metadata.docs.rs]
+features = ["allocator-api"]
+
+[lints]
+workspace = true

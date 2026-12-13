@@ -1,0 +1,26 @@
+[package]
+name = "rsalloc-upstream-tests"
+description = "Upstream mimalloc v3 test programs compiled verbatim against rsalloc-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# Dev harness only: runs oracle/mimalloc-v3/test/*.c against the mi_* ABI.
+publish = false
+
+# The programs are built and run on Linux only (see build.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+rsalloc-ffi = { path = "../rsalloc-ffi" }
+
+[features]
+# rsalloc at upstream's `MI_DEBUG=2` in a release build, and test-api-fill
+# compiled to check the debug fill.
+debug_checks = ["rsalloc-ffi/debug_checks"]
+# rsalloc with `MI_GUARDED`, and the programs compiled with it, as upstream's
+# guarded CI runs them (`MIMALLOC_GUARDED_SAMPLE_RATE` set by the task).
+guarded = ["rsalloc-ffi/guarded"]
+
+[lints]
+workspace = true

@@ -1,0 +1,15 @@
+[package]
+name = "fastpath-ir"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+rsalloc = { path = "../../crates/rsalloc" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1

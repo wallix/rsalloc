@@ -1,0 +1,25 @@
+[package]
+name = "rsalloc-oracle"
+description = "Upstream mimalloc v3 linked beside rsalloc (v3_mi_* symbols) and the differential harness"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+# Dev harness only.
+publish = false
+
+# Built and run on Linux only (see build.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+rsalloc-core = { path = "../rsalloc-core" }
+rsalloc-ffi = { path = "../rsalloc-ffi" }
+
+[features]
+# rsalloc `secure` against upstream built with MI_SECURE=4.
+secure = ["rsalloc-core/secure", "rsalloc-ffi/secure"]
+# rsalloc `guarded` against upstream built with MI_GUARDED=1.
+guarded = ["rsalloc-core/guarded", "rsalloc-ffi/guarded"]
+
+[lints]
+workspace = true
