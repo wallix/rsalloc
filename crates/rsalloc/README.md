@@ -6,7 +6,7 @@ Add it to your `Cargo.toml` to pull in the implementation crate,
 
 ```toml
 [dependencies]
-rsalloc = "0.1"
+rsalloc = "0.2"
 ```
 
 Register `RsAlloc` once in your binary to use it for ordinary Rust allocations.

@@ -16,7 +16,7 @@ It pulls in the implementation crate, `rsalloc-core`, automatically.
 
 ```toml
 [dependencies]
-rsalloc = "0.1"
+rsalloc = "0.2"
 ```
 
 ```rust
@@ -195,8 +195,8 @@ Its Rust library name is `rsalloc_core`. Disable default features on both crates
 
 ```toml
 [dependencies]
-rsalloc = { version = "0.1", default-features = false }
-rsalloc-core = { version = "0.1", default-features = false }
+rsalloc = { version = "0.2", default-features = false }
+rsalloc-core = { version = "0.2", default-features = false }
 ```
 
 Set `panic = "abort"` in the firmware profile. Use

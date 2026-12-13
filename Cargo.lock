@@ -269,14 +269,14 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 
 [[package]]
 name = "rsalloc"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rsalloc-core",
 ]
 
 [[package]]
 name = "rsalloc-bench"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libloading",
  "rsalloc",
@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "rsalloc-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "loom",
@@ -296,14 +296,14 @@ dependencies = [
 
 [[package]]
 name = "rsalloc-ffi"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rsalloc-core",
 ]
 
 [[package]]
 name = "rsalloc-oracle"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rsalloc-core",
  "rsalloc-ffi",
@@ -311,7 +311,7 @@ dependencies = [
 
 [[package]]
 name = "rsalloc-override"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "libc",
  "rsalloc-core",
@@ -320,7 +320,7 @@ dependencies = [
 
 [[package]]
 name = "rsalloc-upstream-tests"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rsalloc-core",
  "rsalloc-ffi",
@@ -328,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "rsalloc-wasm"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rsalloc-core",
 ]

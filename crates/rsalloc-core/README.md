@@ -6,7 +6,7 @@ For a global allocator or a thread-owned heap, depend on the safe API
 
 ```toml
 [dependencies]
-rsalloc = "0.1"
+rsalloc = "0.2"
 ```
 
 The core manages slice arenas, size classes, heaps and their per-thread

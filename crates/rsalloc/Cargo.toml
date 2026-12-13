@@ -17,7 +17,7 @@ include = ["src/**", "tests/**", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE
 [dependencies]
 # A published crate needs a VERSION alongside the path: the path is what the
 # workspace builds against, the version is what crates.io resolves.
-rsalloc-core = { path = "../rsalloc-core", version = "0.1.0", default-features = false }
+rsalloc-core = { path = "../rsalloc-core", version = "0.2.0", default-features = false }
 
 [features]
 # Mirrors the core's. Default-on; a firmware takes `default-features = false`
