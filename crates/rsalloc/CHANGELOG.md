@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to include memory still waiting for release. Neither profile runs a
   background purge.
 - `set_purge_delay(millis)`, the `purge_delay` option of either profile.
+  Any negative value, `i64::MIN` included, disables purging.
 
 ## [0.1.0]
 

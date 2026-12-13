@@ -129,6 +129,20 @@ run_case "prim::fixed two-ended placement" \
   's/let from_top = align == FIXED_PAGE;/let from_top = false;/' \
   "--lib prim::fixed"
 
+# --- an option set to i64::MIN, the unset marker ---------------------------
+# Stored as is, the value reads back as the option's default.
+run_case "an option set to i64::MIN is not unset" \
+  "crates/rsalloc-core/src/options.rs" \
+  's/value\.max\(i64::MIN \+ 1\)/value/' \
+  "--test profile the_profile_decides_the_purge_delay"
+
+# Converting the magnitude to i64 before negation rejects the environment
+# value `-9223372036854775808`.
+run_case "the environment parses LONG_MIN" \
+  "crates/rsalloc-core/src/options.rs" \
+  's/0i64\.checked_sub_unsigned\(mag\)\?/-(i64::try_from(mag).ok()?)/' \
+  "--test profile the_profile_decides_the_purge_delay"
+
 # --- options 64-bit atomics on a target without them -----------------------
 # Forwarding the caller's Ordering to 32-bit halves aborts on AcqRel.
 run_case "split64 normalises orderings" \

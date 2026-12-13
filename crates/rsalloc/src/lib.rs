@@ -174,9 +174,8 @@ pub fn collect(force: bool) {
 ///   large blocks sooner, and `balanced` can skip the delay for some pages.
 /// - Zero requests a purge as soon as a page is released. This can reduce
 ///   resident memory but cost extra system calls and page faults on reuse.
-/// - A negative value disables purging, except that `i64::MIN` restores
-///   the profile default. Memory obtained directly from the OS still goes
-///   back when freed.
+/// - A negative value disables purging. Memory obtained directly from the
+///   OS still goes back when freed.
 ///
 /// Set the delay before freeing memory. Changing it to zero or below
 /// does not flush pending purges. Even `collect(true)` skips them unless

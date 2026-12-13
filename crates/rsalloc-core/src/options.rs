@@ -32,7 +32,7 @@
 //! | `reserve_huge_os_pages` (7) | reserve that many GiB of ordinary memory when the process starts |
 //! | `reserve_huge_os_pages_at` (8) | the NUMA node of that reservation (recorded only); -1 spreads it over the nodes |
 //! | `reserve_os_memory` (9) | reserve that much memory (KiB) when the process starts |
-//! | `purge_delay` (15) | purge delay in milliseconds. `> 0` schedules ordinary purges, `0` requests a purge on release and `< 0` disables purging. `i64::MIN` means unset. On Unix and Windows the default delay depends on the [`Profile`]. It is 100 ms in `balanced` and upstream's 1000 ms in `throughput`. The default is -1 on fixed regions, wasm and Miri. `arena_purge_mult` scales the arena delay |
+//! | `purge_delay` (15) | purge delay in milliseconds. `> 0` schedules ordinary purges, `0` requests a purge on release and `< 0` disables purging. On Unix and Windows the default delay depends on the [`Profile`]. It is 100 ms in `balanced` and upstream's 1000 ms in `throughput`. The default is -1 on fixed regions, wasm and Miri. `arena_purge_mult` scales the arena delay |
 //! | `use_numa_nodes` (16) | the NUMA nodes a heap's affinity is taken modulo (0: the OS's) |
 //! | `disallow_os_alloc` (17) | pages come from the arenas only; when those are full the allocation fails |
 //! | `max_errors` (19) | with `show_errors`, a nonnegative `N` admits the first `N + 1` error messages. Negative values allow unlimited messages |
@@ -894,7 +894,7 @@ mod env {
             return;
         };
         match parse_value(v, option_has_size_in_kib(i)) {
-            Some(x) => super::fill(slot, x),
+            Some(x) => super::fill(slot, super::settable(x)),
             None => warn_option(
                 b"environment option mimalloc_",
                 name,
@@ -1011,16 +1011,22 @@ mod env {
             _ => false,
         };
         let mut digits = 0;
-        let mut mag: i64 = 0;
+        // The magnitude of `-9223372036854775808` (`LONG_MIN` on LP64)
+        // exceeds `i64::MAX`.
+        let mut mag: u64 = 0;
         while let Some((&c, r)) = rest.split_first().filter(|(c, _)| c.is_ascii_digit()) {
-            mag = mag.checked_mul(10)?.checked_add(i64::from(c - b'0'))?;
+            mag = mag.checked_mul(10)?.checked_add(u64::from(c - b'0'))?;
             rest = r;
             digits += 1;
         }
         if digits == 0 {
             return None;
         }
-        let mut value = if neg { -mag } else { mag };
+        let mut value = if neg {
+            0i64.checked_sub_unsigned(mag)?
+        } else {
+            i64::try_from(mag).ok()?
+        };
         if size_kib {
             let size = value.max(0) as u64;
             let (mul, r) = match rest.split_first() {
@@ -1140,7 +1146,8 @@ pub fn option_get(option: usize) -> i64 {
     if v == i64::MIN { default_of(option) } else { v }
 }
 
-/// `mi_option_set`.
+/// `mi_option_set`. `i64::MIN` is stored as `i64::MIN + 1`, since
+/// `i64::MIN` marks an unset option.
 ///
 /// A no-op on a one-region (bare-metal) build, where options are compile-time
 /// constants (see [`option_get`]). A firmware that needs a different value changes
@@ -1157,6 +1164,11 @@ pub fn option_set(option: usize, value: i64) {
     set_raw(option, value);
 }
 
+/// Setters and the environment reserve `i64::MIN` for unset slots.
+fn settable(value: i64) -> i64 {
+    value.max(i64::MIN + 1)
+}
+
 /// [`option_set`] of any option, `destroy_on_exit` included.
 pub(crate) fn set_raw(option: usize, value: i64) {
     if crate::ONE_REGION {
@@ -1164,6 +1176,7 @@ pub(crate) fn set_raw(option: usize, value: i64) {
     }
     if option < OPTION_COUNT {
         ensure_init();
+        let value = settable(value);
         VALUES[option].store(value, Ordering::Release);
         // Keep `guarded_min <= guarded_max`, as upstream's `mi_option_set`.
         if option == GUARDED_MIN && option_get(GUARDED_MAX) < value {
@@ -1203,6 +1216,7 @@ fn destroy_on_exit_refused() {
 }
 
 /// `mi_option_set_default`: only if still at the built-in default.
+/// `i64::MIN` is stored as `i64::MIN + 1`, as in [`option_set`].
 /// A no-op on a one-region build, and for `destroy_on_exit`, as [`option_set`].
 pub fn option_set_default(option: usize, value: i64) {
     if option == DESTROY_ON_EXIT {
@@ -1226,7 +1240,12 @@ pub(crate) fn set_default_raw(option: usize, value: i64) {
         } else {
             DEFAULTS[option]
         };
-        let _ = VALUES[option].compare_exchange(unset, value, Ordering::AcqRel, Ordering::Acquire);
+        let _ = VALUES[option].compare_exchange(
+            unset,
+            settable(value),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        );
     }
 }
 

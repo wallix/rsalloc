@@ -20,7 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   defaults.
 - `mi_option_set_default(mi_option_purge_delay, ..)` preserves an explicit
   delay from the environment or a setter even when it equals the default.
-  The allocator treats `i64::MIN` as unset.
 
 ### Added
 
@@ -28,6 +27,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `balanced` or `throughput` defaults and purge policy. `RSALLOC_PROFILE`
   overrides `set_profile`. Each option's own variable overrides the profile.
 - `api::collect` (`mi_collect`) and `api::set_purge_delay`.
+
+### Fixed
+
+- Where `long` is 64 bits, `mi_option_set` stores `i64::MIN` (`LONG_MIN`)
+  as `i64::MIN + 1` to keep the value explicit. `mi_option_set_default`
+  does the same when it sets a value. The environment now accepts
+  `i64::MIN` and stores it as `i64::MIN + 1`, except that options measured
+  in KiB still map negative inputs to 0. Any negative `purge_delay`
+  disables purging.
 
 ## [0.1.0]
 

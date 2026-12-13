@@ -15,9 +15,8 @@ pub use crate::options::{Profile, profile, set_profile};
 /// (`mi_option_set(mi_option_purge_delay, millis)`).
 ///
 /// A positive delay allows time for reuse. Zero requests an immediate
-/// purge on release. Negative values disable purging, except that
-/// `i64::MIN` restores the profile default. Memory obtained directly from
-/// the OS still goes back when freed.
+/// purge on release. Negative values disable purging. Memory obtained
+/// directly from the OS still goes back when freed.
 ///
 /// Set this before freeing memory. Even `collect(true)` skips pending
 /// purges unless the delay is positive. At zero, `balanced` can still

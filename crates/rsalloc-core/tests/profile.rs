@@ -47,6 +47,30 @@ fn child(case: &str) -> ! {
             set_profile(Profile::Throughput);
             assert_eq!(option_get(PURGE_DELAY), 30);
         }
+        "set_min" => {
+            // `i64::MIN` disables purging like any negative delay. A later
+            // default or profile change must preserve that explicit choice.
+            option_set(PURGE_DELAY, i64::MIN);
+            assert_eq!(option_get(PURGE_DELAY), i64::MIN + 1);
+            option_set_default(PURGE_DELAY, 30);
+            set_profile(Profile::Throughput);
+            assert_eq!(option_get(PURGE_DELAY), i64::MIN + 1);
+            // Option 20 is `mi_option_max_warnings`, which defaults to 32.
+            option_set(20, i64::MIN);
+            assert!(option_get(20) < 0);
+        }
+        "set_default_min" => {
+            // Setting a default for an unset delay makes it explicit,
+            // even for `i64::MIN`.
+            option_set_default(PURGE_DELAY, i64::MIN);
+            assert_eq!(option_get(PURGE_DELAY), i64::MIN + 1);
+            set_profile(Profile::Throughput);
+            option_set_default(PURGE_DELAY, 30);
+            assert_eq!(option_get(PURGE_DELAY), i64::MIN + 1);
+        }
+        "env_min" => {
+            assert_eq!(option_get(PURGE_DELAY), i64::MIN + 1);
+        }
         "env_throughput" => {
             assert_eq!(profile(), Profile::Throughput);
             assert_eq!(option_get(PURGE_DELAY), THROUGHPUT);
@@ -86,9 +110,15 @@ fn the_profile_decides_the_purge_delay() {
     if let Ok(case) = std::env::var(MARKER) {
         child(&case);
     }
-    let cases: [(&str, &[(&str, &str)]); 7] = [
+    let cases: [(&str, &[(&str, &str)]); 10] = [
         ("default", &[]),
         ("set_default", &[]),
+        ("set_min", &[]),
+        ("set_default_min", &[]),
+        (
+            "env_min",
+            &[("RSALLOC_PURGE_DELAY", "-9223372036854775808")],
+        ),
         ("env_throughput", &[("RSALLOC_PROFILE", "Throughput")]),
         ("env_balanced", &[("RSALLOC_PROFILE", "balanced")]),
         // Not a profile, and `MIMALLOC_` is not the prefix of one.
