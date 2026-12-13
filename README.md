@@ -92,12 +92,67 @@ Threads share heaps. Each thread allocates through its own local view of a
 heap (a *theap*). Remote frees join an atomic list on the page. A thread
 exiting with live blocks abandons their pages for the same heap to reclaim.
 
-On Unix and Windows the default purge delay is 1000 ms. The allocator checks
-for expired ranges during later frees and collection. An idle thread can call
-`mi_collect(true)` to purge pending memory before it parks. Set
-`RSALLOC_PURGE_DELAY=0` for immediate purging or `-1` to disable it.
-The allocator also accepts `MIMALLOC_` option names. The
-[options table](crates/rsalloc-core/src/options.rs) lists which settings affect behavior.
+On Unix and Windows, the profile controls when the allocator tries to
+return freed memory to the OS (a purge).
+
+| Profile | Default purge delay | When the allocator checks for memory due for release |
+| --- | --- | --- |
+| `balanced` (default) | 100 ms | when freeing pages, periodically during allocation and at collection |
+| `throughput` | 1000 ms | at collection |
+
+For the larger ranges the allocator reserves, the default delay is four
+times as long (400 ms or 4000 ms). Both profiles collect automatically
+as threads allocate. The [options table](crates/rsalloc-core/src/options.rs)
+lists the delay and collection settings.
+
+Each thread keeps pages for the sizes it allocates. With upstream
+mimalloc's defaults (`throughput`), a thread can inherit an entire page
+of resident memory even if it uses only a few bytes. In a thread pool,
+resident memory can grow with the thread count.
+
+To limit that growth, `balanced` can purge a thread's first page of a
+given size before use, so only the parts the thread touches need to stay
+resident. It can also purge a thread's last page of a size as soon as the
+thread releases it, and any unused pages left when the thread exits.
+See [v3 divergences](docs/upstream-map.md#v3-divergences) for details.
+
+Both profiles can reuse freed memory before a purge without a system
+call. A `purge_delay` of 0 requests a purge as soon as a page is released.
+It gave the lowest resident memory in bulk free/alloc loops but cost
+several times as much CPU time when each loop handled megabytes.
+
+A Rust program selects `throughput` with its global allocator.
+`RSALLOC_PROFILE` overrides that choice.
+
+```rust
+#[global_allocator]
+static ALLOC: rsalloc::Throughput = rsalloc::RsAlloc::throughput();
+```
+
+```sh
+RSALLOC_PROFILE=throughput ./your-program   # or balanced
+```
+
+The C ABI and the `malloc` override also default to `balanced`. Set
+`RSALLOC_PROFILE=throughput` for upstream's policy. Calling
+`mi_option_set(mi_option_purge_delay, 1000)` at startup restores only
+the delay. `RSALLOC_PURGE_DELAY` or `rsalloc::set_purge_delay` overrides
+either profile's delay. `-1` disables purging.
+
+Neither profile runs a background thread. Without allocator calls, freed
+memory can stay resident. A `throughput` server can call `rsalloc::collect`
+(`mi_collect` in C) with `false` on a timer. Before going idle in either
+profile, call `collect(true)` to request a purge even before a positive
+delay expires.
+
+In both profiles, a thread can keep unused pages for each size it
+allocates. The parts it wrote to can stay resident while the thread is
+parked. Other threads cannot release those pages for it. Before a long
+park, a runtime can have each thread call `rsalloc::collect(true)`. The call
+scans the thread's default heap, so avoid it on every short park. Compare
+`PARK=1` and `PARK=2` with `bench/rss-idle.sh` to measure the difference.
+
+The allocator also accepts `MIMALLOC_` option names.
 
 ## Cargo features
 

@@ -41,16 +41,16 @@ differs.
 | Layer | Sites | Forms |
 |---|---:|---|
 | Core `rsalloc_core`, shared by both entries | 281 | 206 `block`, 58 `fn`, 6 `impl`, 5 `fn-ptr`, 3 `extern`, 3 `attr` |
-| **Rust entry**: `rsalloc` | **27** | 11 `block`, 13 `fn`, 3 `impl` |
+| **Rust entry**: `rsalloc` | **34** | 13 `block`, 17 `fn`, 4 `impl` |
 | **C entry**: `rsalloc_ffi` | 611 | 235 `attr`, 193 `block`, 181 `fn`, 2 `fn-ptr` |
 | **C entry**: `rsalloc_override` | 73 | 35 `attr`, 22 `fn`, 16 `block` |
-| Total | 992 | |
+| Total | 999 | |
 
-Of the 27 API sites, `GlobalAlloc` and the two `Allocator` implementations
-require three `unsafe impl`s and twelve `unsafe fn`s. The thirteenth
-`unsafe fn` is the inherent `Heap::dealloc`. Its caller must surrender a
-live block. The eleven blocks each transfer a raw pointer under one of
-these contracts. Allocation itself crosses no unsafe block in this layer.
+The two `GlobalAlloc` and two `Allocator` implementations account for four
+`unsafe impl`s and sixteen `unsafe fn`s. The remaining `unsafe fn`,
+`Heap::dealloc`, requires the caller to surrender a live block. Each of the
+thirteen `unsafe` blocks transfers a raw pointer under one of these contracts.
+Allocation itself uses no `unsafe` block in this layer.
 The C side includes 270 export attributes and 203 unsafe function
 definitions including internal helpers.
 
@@ -124,13 +124,13 @@ and all are in the census baseline.
 |---|---:|---|
 | `rsalloc-ffi/src/lib.rs` | 611 | The workspace's untrusted boundary, the mimalloc v3.7.2 `mi_*` C ABI over the v3 core: 235 entry points exported with `unsafe(no_mangle)`, 163 of them `unsafe extern "C" fn`s that forward the C contract (a live block, a live heap or theap handle, a NUL-terminated string, a callable hook, a writable buffer) to the core in one block; 18 helper `unsafe fn`s that carry one such contract each (`out_write`, `heap_ref`, `theap_ref`, `theap_ref_or_null`, `realloc_with`, `heap_realloc_with`, `theap_realloc_with`, `heap_alloc`, `theap_alloc`, `output`, `strdup_with`, `strndup_with`, `realpath_with`, `usable_out`, `posix_memalign_impl`, `stats_out`, `stats_in`, `json_buf`); and the visitor function-pointer types `MiBlockVisitFun` and `MiHeapVisitFun`. `heap_ref` and `theap_ref` are where a C handle becomes a heap or theap, after the core's cookie check (`heap_from_ptr`, `theap_from_ptr`), which reports a mismatch as `EFAULT`; a reallocation takes its block through `LiveBlock::from_raw_checked`, which refuses a pointer no page holds. Every out-parameter write goes through `out_mut`, which refuses null and misaligned pointers; every `count * size` uses `checked_mul`; `mi_posix_memalign` validates its alignment; a `mi_stats_t` is read and written only after its `size` and `version` header checks. Panics cannot unwind into C (`extern "C"` aborts on unwind; release is `panic = "abort"`). |
 | `rsalloc-override/src/lib.rs` | 73 | `malloc`/`free`/`operator new`/`operator delete` interposition for `LD_PRELOAD`, forwarding to the core with no state of its own: 35 export attributes (`unsafe(no_mangle)`, and `unsafe(export_name)` for the C++ symbols), 22 `unsafe extern "C" fn`s and 16 forwarding blocks. The `unsafe` qualifier on `malloc`, `calloc`, `memalign`, `aligned_alloc`, `valloc` and `pvalloc` matches their libc declarations, which rustc compares a definition against (`suspicious_runtime_symbol_definitions`); their bodies are safe. |
-| `rsalloc/src/lib.rs` | 9 | `unsafe impl GlobalAlloc for RsAlloc` and its four `unsafe fn` methods (the trait's contract): `alloc` and `alloc_zeroed` call the safe tiered allocation, `dealloc` frees through `free`, `realloc` converts the block with `LiveBlock::from_raw`. `Heap::dealloc` is an `unsafe fn` (a live block of this heap) and frees through `free`. |
+| `rsalloc/src/lib.rs` | 16 | `unsafe impl GlobalAlloc for RsAlloc` and its four `unsafe fn` methods (the trait's contract): `alloc` and `alloc_zeroed` call the safe tiered allocation, `dealloc` frees through `free`, `realloc` converts the block with `LiveBlock::from_raw`. `unsafe impl GlobalAlloc for Throughput` implements the same four methods. It requests `throughput` before the first allocation and forwards `dealloc` and `realloc` to `RsAlloc` under the caller's contract. `Heap::dealloc` is an `unsafe fn` (a live block of this heap) and frees through `free`. |
 | `rsalloc/src/allocator.rs` | 18 | `core::alloc::Allocator` for `RsAlloc` and `Heap` (`allocator-api` feature): the two `unsafe impl`s, the trait's four `unsafe fn` methods on each, and one block per method that takes a block: `LiveBlock::from_raw` on the trait's word that the block is live and handed over (`grow`, `grow_zeroed`, `shrink`), and the frees of `deallocate`. The rest is safe. Miri runs every method of both impls (`tests/allocator_conformance.rs`). |
 | `rsalloc-bench/src/kernels.rs` | 16 | Benchmark kernels: allocation and free through the `rsalloc` or system arm, writes into live blocks, cross-thread hand-off of blocks freed once by the receiver, and a destructor-less `TlsSlot`. |
 | `rsalloc-bench/src/replay.rs` | 14 | The `.rstrace` replayer: the same arms for aligned and resized blocks, writes bounded by the live block's size, each tracked block freed once. |
 | `rsalloc-wasm/src/lib.rs` | 30 | The `rs_selftest` cdylib fixture: block writes and read-back checks that prove the wasm build allocates, the aligned blocks and steady-state frees at its end, and the `rs_hold`/`rs_hold_mix` waste probes (each block touched at both ends and freed once); the exports carry `unsafe(no_mangle)`. |
 | `rsalloc-upstream-tests/src/lib.rs` | 3 | Dev-only harness: the `CMain` function-pointer type, the declaration of the renamed `main`s of upstream's C test programs, and the call with a NULL-terminated `argv` that outlives it. |
-| `rsalloc-oracle/src/lib.rs` | 6 | Dev-only harness: the `unsafe extern "C"` blocks declaring `rsalloc_ffi`'s `mi_*` and upstream's renamed `v3_mi_*`, the function-pointer table type over them, and the two callback types of v3's bitmaps (`ClaimFun`, `ForallSetFun`). |
+| `rsalloc-oracle/src/lib.rs` | 7 | Dev-only harness: the `unsafe extern "C"` blocks declaring `rsalloc_ffi`'s `mi_*` and upstream's renamed `v3_mi_*`, the function-pointer table type over them, the two callback types of v3's bitmaps (`ClaimFun`, `ForallSetFun`), and the `.init_array` entry that selects the `throughput` profile before `main`. |
 
 ## The `unsafe impl`s
 
@@ -139,6 +139,7 @@ and all are in the census baseline.
 | `Sync for SingleThreadCell<T>` | `lib.rs` | `no_std` only, where `rs_thread_local!` is a plain `static`: the crate builds without `std` only under `--cfg rsalloc_single_threaded`, or for `wasm32-unknown-unknown` without the atomics proposal, so there is one thread and the cell is never shared. A `no_std` build on a target that grows threads must revisit this type first |
 | `Sync for Region<N>` | `prim/fixed.rs` | the bytes are handed out exactly once: `give` swaps the module-wide `REGION_GIVEN` before forming the `&'static mut`, every later call on any instance is refused without touching the bytes, and nothing else names them |
 | `GlobalAlloc for RsAlloc` | `rsalloc/src/lib.rs` | blocks come from the core, satisfy the layout's size and alignment (natural bins up to `NATURAL_ALIGN`, the aligned path above it), and any thread may free them: `free` routes by the page's owner and hands cross-thread blocks to the loom-modelled remote protocol |
+| `GlobalAlloc for Throughput` | `rsalloc/src/lib.rs` | shares `RsAlloc`'s allocation and release paths. Selecting the profile before allocation changes purge timing and preserves the contract for live blocks |
 | `Allocator for RsAlloc` | `rsalloc/src/allocator.rs` | the handle has no state: blocks come from the `GlobalAlloc` paths, satisfy the layout, are disjoint and stay valid until freed, and any handle frees what any other allocated. Zero-sized layouts never reach the allocator. No method unwinds: each runs under a guard that aborts (`tools/no-unwind-scan.sh` counts what the guard covers) |
 | `Allocator for Heap` | `rsalloc/src/allocator.rs` | a block stays valid until it is freed or the heap is dropped, and dropping is the allocator's destructor running, which the contract lets invalidate. `Heap` has no `&mut` API and is not `Clone`, so nothing else invalidates one; it is neither `Send` nor `Sync`, so every call is on the owning thread; a block goes back only to the heap that made it. Not `StaticAllocator`, for the first reason |
 

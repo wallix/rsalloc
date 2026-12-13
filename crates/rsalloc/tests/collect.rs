@@ -31,7 +31,7 @@ fn rss() -> usize {
 #[test]
 #[cfg_attr(miri, ignore)] // no resident set there
 fn a_forced_collect_returns_freed_memory() {
-    // The delay outlasts the test so the freed ranges stay pending.
+    // The delay outlasts the test so no scheduled purge comes due.
     rsalloc::set_purge_delay(3_600_000);
     let layout = Layout::from_size_align(BLOCK, 8).unwrap();
     let blocks: Vec<*mut u8> = (0..COUNT)

@@ -7,15 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Unix and Windows now default to `balanced` to reduce resident memory in
+  multithreaded programs. The purge delay drops from 1000 ms to 100 ms.
+  The allocator can now return freed memory to the OS between collections
+  as threads allocate or free pages. It can skip the delay for a thread's
+  first and last pages of a given size and for unused pages left when a
+  thread exits. Use `RsAlloc::throughput()` as the global allocator or set
+  `RSALLOC_PROFILE=throughput` to restore upstream mimalloc's defaults.
+
 ### Added
 
+- `RsAlloc::balanced()`, `RsAlloc::throughput()` and the `Throughput` global
+  allocator handle, which selects the `throughput` profile (upstream
+  mimalloc's defaults) for the process. `RSALLOC_PROFILE=balanced|throughput`
+  overrides the program's choice, and `RSALLOC_PURGE_DELAY` wins over both.
 - `collect(force)` (mimalloc's `mi_collect`) frees unused pages in the
-  calling thread's default heap. `collect(false)` tries to return memory
-  due for release to the OS. An idle server can call `collect(true)` to
-  request all pending releases before a positive delay expires. The
-  allocator runs no background purge.
-- `set_purge_delay(millis)` lets you adjust how long freed memory waits
-  for release (the `purge_delay` option).
+  calling thread's default heap. With a positive delay, it also tries to
+  return freed memory to the OS once the delay expires. Use `collect(true)`
+  to include memory still waiting for release. Neither profile runs a
+  background purge.
+- `set_purge_delay(millis)`, the `purge_delay` option of either profile.
 
 ## [0.1.0]
 

@@ -33,6 +33,32 @@ let mut values = Vec::new_in(&heap);
 values.push(42);
 ```
 
+`RsAlloc` defaults to `balanced` to reduce resident memory in multithreaded
+programs. On Unix and Windows, the default delay before returning freed
+memory to the OS is 100 ms (400 ms for the larger ranges the allocator
+reserves). Between collections, the allocator checks for memory due for
+release when freeing pages and periodically during allocation.
+
+The allocator can skip the delay when a thread gets its first page of a
+given size, releases its last page of that size or exits with unused pages.
+
+`throughput` uses upstream mimalloc's defaults. On Unix and Windows the
+delay is one second (four seconds for the larger ranges). The allocator
+checks for memory due for release only at collection. Automatic collection
+stops when allocations stop.
+
+The global allocator selects the profile. The environment variable
+`RSALLOC_PROFILE=balanced|throughput` overrides that choice.
+
+```rust
+#[global_allocator]
+static ALLOC: rsalloc::Throughput = rsalloc::RsAlloc::throughput();
+```
+
+A `throughput` server can call `rsalloc::collect(false)` on a timer or
+`rsalloc::collect(true)` when it goes idle. `rsalloc::set_purge_delay` sets
+the delay of either profile.
+
 The default build requires Rust 1.88 or later. All features except
 `allocator-api` forward to the core crate. See the
 [repository README](https://github.com/wallix/rsalloc#readme) for

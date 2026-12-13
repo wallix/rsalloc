@@ -12,6 +12,19 @@ use rsalloc_ffi as _;
 
 pub use rsalloc_core::tooling::options::OutputFun;
 
+/// Select `throughput` in each program that links this crate so rsalloc's
+/// options and statistics can be compared with upstream's defaults.
+extern "C" fn select_throughput() {
+    use rsalloc_core::capi::options::{Profile, set_profile};
+    set_profile(Profile::Throughput);
+}
+
+/// The loader runs [`select_throughput`] before `main` and the first test.
+#[used]
+// SAFETY: `.init_array` holds pointers to `extern "C" fn()`, which this is.
+#[unsafe(link_section = ".init_array")]
+static SELECT_THROUGHPUT: extern "C" fn() = select_throughput;
+
 /// A heap handle of either allocator.
 pub type Heap = *mut c_void;
 

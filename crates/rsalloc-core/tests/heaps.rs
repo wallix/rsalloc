@@ -266,16 +266,20 @@ fn heaps_arenas_subprocs_options() {
         cfg!(rsalloc_v3_fixed),
         "a hosted build runs a fixed region's geometry"
     );
-    // Upstream's 1000 ms where a purge returns memory.
-    let want = if cfg!(all(any(windows, unix), not(miri))) {
-        1000
-    } else {
-        -1
-    };
+    // Where the OS supports purging, `purge_delay` defaults to 100 ms in
+    // `balanced` and upstream's 1000 ms in `throughput`.
+    let purges = cfg!(all(any(windows, unix), not(miri)));
+    assert_eq!(options::profile(), options::Profile::Balanced);
     assert_eq!(
         options::option_get(PURGE_DELAY),
-        want,
-        "purge_delay default"
+        if purges { 100 } else { -1 },
+        "purge_delay default, balanced"
+    );
+    options::set_profile(options::Profile::Throughput);
+    assert_eq!(
+        options::option_get(PURGE_DELAY),
+        if purges { 1000 } else { -1 },
+        "purge_delay default, throughput"
     );
     options::option_set(PURGE_DELAY, 0);
     assert_eq!(options::option_get(PURGE_DELAY), 0);

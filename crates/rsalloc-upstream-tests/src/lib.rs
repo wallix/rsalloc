@@ -33,7 +33,9 @@ unsafe extern "C" {
 }
 
 /// Call `main` with this process's arguments and exit with its status.
+/// Select `throughput` because the programs expect upstream's defaults.
 pub fn run(main: CMain) -> ! {
+    rsalloc_core::capi::options::set_profile(rsalloc_core::capi::options::Profile::Throughput);
     let owned: Vec<CString> = std::env::args_os()
         .map(|a| CString::new(std::os::unix::ffi::OsStrExt::as_bytes(a.as_os_str())).unwrap())
         .collect();

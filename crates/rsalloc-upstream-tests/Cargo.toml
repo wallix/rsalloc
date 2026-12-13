@@ -12,6 +12,7 @@ publish = false
 
 # The programs are built and run on Linux only (see build.rs).
 [target.'cfg(target_os = "linux")'.dependencies]
+rsalloc-core = { path = "../rsalloc-core" }
 rsalloc-ffi = { path = "../rsalloc-ffi" }
 
 [features]

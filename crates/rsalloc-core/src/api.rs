@@ -9,14 +9,19 @@ pub use crate::alloc::{malloc, realloc, realloc_live, zalloc};
 pub use crate::alloc_aligned::{malloc_aligned, realloc_aligned, zalloc_aligned};
 pub use crate::free::{LiveBlock, free, usable_size};
 pub use crate::mimalloc::collect;
+pub use crate::options::{Profile, profile, set_profile};
 
-/// Set the base delay in milliseconds before returning freed memory to
-/// the OS (`mi_option_set(mi_option_purge_delay, millis)`).
+/// Set the delay before returning freed memory to the OS, in milliseconds
+/// (`mi_option_set(mi_option_purge_delay, millis)`).
 ///
-/// With a positive delay, large blocks can still go back immediately.
-/// Zero requests a purge on free. A negative value disables purging.
-/// The allocator skips pinned memory. Even a forced collection skips
-/// pending purges while the effective delay is zero or negative.
+/// A positive delay allows time for reuse. Zero requests an immediate
+/// purge on release. Negative values disable purging, except that
+/// `i64::MIN` restores the profile default. Memory obtained directly from
+/// the OS still goes back when freed.
+///
+/// Set this before freeing memory. Even `collect(true)` skips pending
+/// purges unless the delay is positive. At zero, `balanced` can still
+/// purge that memory just before reuse.
 pub fn set_purge_delay(millis: i64) {
     crate::options::option_set(crate::options::PURGE_DELAY, millis);
 }

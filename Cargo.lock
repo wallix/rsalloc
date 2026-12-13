@@ -322,6 +322,7 @@ dependencies = [
 name = "rsalloc-upstream-tests"
 version = "0.1.0"
 dependencies = [
+ "rsalloc-core",
  "rsalloc-ffi",
 ]
 

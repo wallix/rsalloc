@@ -4,7 +4,9 @@
 //!
 //! Env: `MIMALLOC_<NAME>` (compat, legacy names too) and `RSALLOC_<NAME>`
 //! (ours, tried first) — e.g. `MIMALLOC_SHOW_STATS=1`,
-//! `MIMALLOC_PURGE_DELAY=0`. Parsed once on first option access, with
+//! `MIMALLOC_PURGE_DELAY=0`. `RSALLOC_PROFILE=balanced|throughput` selects
+//! the [`Profile`], which supplies unset options' defaults and controls
+//! purge timing. The first option access parses the environment once with
 //! upstream's grammar (`mi_option_init`): booleans accept 1/0/true/false/
 //! yes/no/on/off in any case, else a decimal integer; the size options
 //! (`reserve_os_memory`, `arena_reserve`, `arena_purge_min_size`,
@@ -30,7 +32,7 @@
 //! | `reserve_huge_os_pages` (7) | reserve that many GiB of ordinary memory when the process starts |
 //! | `reserve_huge_os_pages_at` (8) | the NUMA node of that reservation (recorded only); -1 spreads it over the nodes |
 //! | `reserve_os_memory` (9) | reserve that much memory (KiB) when the process starts |
-//! | `purge_delay` (15) | milliseconds freed slices stay resident before they are purged: `> 0` (default 1000 on Windows and Unix, as upstream) schedules the purge, `0` purges at once, `< 0` never purges (the default where purging is a no-op). Arena slices wait `arena_purge_mult` times as long |
+//! | `purge_delay` (15) | purge delay in milliseconds. `> 0` schedules ordinary purges, `0` requests a purge on release and `< 0` disables purging. `i64::MIN` means unset. On Unix and Windows the default delay depends on the [`Profile`]. It is 100 ms in `balanced` and upstream's 1000 ms in `throughput`. The default is -1 on fixed regions, wasm and Miri. `arena_purge_mult` scales the arena delay |
 //! | `use_numa_nodes` (16) | the NUMA nodes a heap's affinity is taken modulo (0: the OS's) |
 //! | `disallow_os_alloc` (17) | pages come from the arenas only; when those are full the allocation fails |
 //! | `max_errors` (19) | with `show_errors`, a nonnegative `N` admits the first `N + 1` error messages. Negative values allow unlimited messages |
@@ -53,7 +55,7 @@
 #![cfg_attr(not(test), forbid(unsafe_code))]
 
 use core::cell::Cell;
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use crate::page::{ENCODE_FREELIST, GUARDED, PADDING, SECURE};
 use crate::page_map::{FREE_IS_CHECKED, PAGE_META_IS_ALIGNED};
@@ -436,9 +438,9 @@ pub const OPTION_NAMES: [&str; OPTION_COUNT] = [
     "mte",
 ];
 
-/// `purge_delay`'s default: upstream's 1000 ms wherever a purge returns
-/// memory to an OS, and off where it is a no-op (the fixed-region and wasm
-/// prims; miri's mock).
+/// `purge_delay`'s default in the `throughput` profile: upstream's 1000 ms
+/// wherever a purge returns memory to an OS, and off where it is a no-op
+/// (the fixed-region and wasm prims; miri's mock).
 const PURGE_DELAY_DEFAULT: i64 = if cfg!(all(any(windows, unix), not(miri))) {
     1000
 } else {
@@ -450,7 +452,8 @@ const PURGE_DELAY_DEFAULT: i64 = if cfg!(all(any(windows, unix), not(miri))) {
 const ARENA_MAX_OBJECT_SIZE_DEFAULT: i64 =
     (usize::BITS as usize * crate::arena::ARENA_MAX_CHUNK_OBJ_SIZE / 1024) as i64;
 
-/// The option defaults of v3.7.2's `options.c` (`mi_option_descs`).
+/// `throughput` uses v3.7.2's `options.c` defaults (`mi_option_descs`).
+/// [`default_of`] applies the `balanced` override.
 /// `show_errors` is 1 there in `MI_DEBUG` builds; Rust has no such build
 /// flavour, so it is the release value.
 const DEFAULTS: [i64; OPTION_COUNT] = [
@@ -517,6 +520,101 @@ const DEFAULTS: [i64; OPTION_COUNT] = [
 static VALUES: [AtomicI64; OPTION_COUNT] = [const { AtomicI64::new(i64::MIN) }; OPTION_COUNT];
 static ENV_PARSED: AtomicBool = AtomicBool::new(false);
 
+/// Process-wide option defaults and purge policy. Explicit settings from
+/// the environment or [`option_set`] take precedence regardless of order.
+///
+/// `RSALLOC_PROFILE` (`balanced` or `throughput`, case-insensitive)
+/// overrides [`set_profile`]. An option's own variable overrides both.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+#[repr(u8)]
+pub enum Profile {
+    /// The default profile. It keeps upstream's other defaults but returns
+    /// memory sooner where the OS supports purging.
+    ///
+    /// - On Unix and Windows outside Miri, `purge_delay` defaults to 100 ms,
+    ///   or 400 ms for arena slices with the default `arena_purge_mult`.
+    ///   Elsewhere the delay defaults to -1.
+    /// - In addition to collection, every arena free checks for expired
+    ///   ranges (`MI_ARENA_PURGE_ON_FREE`), as does about one in 16 slow-path
+    ///   allocations per theap.
+    /// - A fresh regular page for an empty size-class queue requests a
+    ///   purge of pending slices to limit residency to what the thread
+    ///   touches.
+    /// - The theap requests immediate purges when it releases the last page
+    ///   in a regular queue and for pages it finds unused at teardown.
+    ///
+    /// Both profiles can reuse committed slices before a purge. Without
+    /// allocator calls, pending purges wait for further activity or collection.
+    Balanced = 1,
+    /// Upstream mimalloc v3.7.2 defaults. On Unix and Windows outside Miri,
+    /// `purge_delay` defaults to 1000 ms, four times that for arena slices.
+    /// Elsewhere the delay defaults to -1. Collection checks for expired
+    /// ranges. Arena frees do not.
+    Throughput = 2,
+}
+
+impl Profile {
+    /// The profile of a stored discriminant; `None` for 0, no choice.
+    const fn from_u8(v: u8) -> Option<Profile> {
+        match v {
+            1 => Some(Profile::Balanced),
+            2 => Some(Profile::Throughput),
+            _ => None,
+        }
+    }
+}
+
+/// `RSALLOC_PROFILE` and [`set_profile`] each store a [`Profile`]
+/// discriminant. Zero means no choice.
+///
+/// `Relaxed` suffices because each byte is independent and publishes no
+/// other state. A read that misses a concurrent store can precede it.
+static PROFILE_ENV: AtomicU8 = AtomicU8::new(0);
+static PROFILE_SET: AtomicU8 = AtomicU8::new(0);
+
+/// Select the [`Profile`] for unset options. `RSALLOC_PROFILE` overrides
+/// this call.
+///
+/// Call before freeing memory. A profile change does not recalculate
+/// pending arena expiries.
+pub fn set_profile(profile: Profile) {
+    PROFILE_SET.store(profile as u8, Ordering::Relaxed);
+}
+
+/// The [`Profile`] in effect: the environment's, else [`set_profile`]'s,
+/// else `balanced`.
+pub fn profile() -> Profile {
+    ensure_init();
+    Profile::from_u8(PROFILE_ENV.load(Ordering::Relaxed))
+        .or_else(|| Profile::from_u8(PROFILE_SET.load(Ordering::Relaxed)))
+        .unwrap_or(Profile::Balanced)
+}
+
+/// Default `balanced` delay in ms where the OS supports purging.
+/// The default `arena_purge_mult` gives arena slices a 400 ms delay.
+const PURGE_DELAY_BALANCED: i64 = 100;
+
+/// `purge_delay` is the only option whose default differs between profiles.
+/// Its unset slot keeps `i64::MIN` so each read resolves the current
+/// profile's default, even after a late profile choice. An environment
+/// value or a `set` can replace the sentinel.
+fn default_of(option: usize) -> i64 {
+    let upstream = DEFAULTS.get(option).copied().unwrap_or(0);
+    if option == PURGE_DELAY && upstream > 0 && profile() == Profile::Balanced {
+        PURGE_DELAY_BALANCED
+    } else {
+        upstream
+    }
+}
+
+/// Whether to request [`Profile::Balanced`]'s early purges and expiry
+/// checks. This tests the profile and OS page support, including Miri's
+/// mock. The purge paths enforce `purge_delay` separately.
+pub(crate) fn purge_eagerly() -> bool {
+    crate::OS_PAGES && !crate::ONE_REGION && profile() == Profile::Balanced
+}
+
 /// Fill an option's `slot` with `v` during the start-up pass, unless it was
 /// [`option_set`] meanwhile. Takes the slot, not an index, so it has no bounds check
 /// of its own: callers index inside loops over the table's own length.
@@ -570,9 +668,12 @@ fn ensure_init_slow() {
     ))]
     env::pass();
     // The defaults take every slot the environment left unset and no
-    // concurrent `set` has claimed (see `fill`).
-    for (slot, &d) in VALUES.iter().zip(DEFAULTS.iter()) {
-        fill(slot, d);
+    // concurrent `set` has claimed (see `fill`), except `purge_delay`.
+    // `default_of` resolves its default on each read.
+    for (i, (slot, &d)) in VALUES.iter().zip(DEFAULTS.iter()).enumerate() {
+        if i != PURGE_DELAY {
+            fill(slot, d);
+        }
     }
 }
 
@@ -627,6 +728,28 @@ mod env {
     /// Values are integers and booleans; upstream's buffer is 64 bytes as well.
     const VALUE_CAP: usize = 64;
 
+    /// `RSALLOC_PROFILE`'s name, in the case of [`OPTION_NAMES`].
+    const PROFILE_NAME: &str = "profile";
+    const _: () = assert!(PROFILE_NAME.len() <= MAX_NAME_LEN);
+
+    /// Store `RSALLOC_PROFILE`'s value `v`, or keep the profile and warn
+    /// when it names none.
+    fn apply_profile(v: &[u8]) {
+        let profile = if v.eq_ignore_ascii_case(b"balanced") {
+            super::Profile::Balanced
+        } else if v.eq_ignore_ascii_case(b"throughput") {
+            super::Profile::Throughput
+        } else {
+            warn_option(
+                b"environment option rsalloc_",
+                PROFILE_NAME,
+                b" has an invalid value.\n",
+            );
+            return;
+        };
+        super::PROFILE_ENV.store(profile as u8, super::Ordering::Relaxed);
+    }
+
     /// `RSALLOC_<NAME>` first, `MIMALLOC_<NAME>` second.
     pub(super) fn pass() {
         #[cfg(all(target_os = "linux", not(miri)))]
@@ -653,6 +776,7 @@ mod env {
             let mut rs: [Option<EnvStr<'_>>; OPTION_COUNT] = [None; OPTION_COUNT];
             let mut mi: [Option<EnvStr<'_>>; OPTION_COUNT] = [None; OPTION_COUNT];
             let mut legacy: [Option<EnvStr<'_>>; OPTION_COUNT] = [None; OPTION_COUNT];
+            let mut profile: Option<EnvStr<'_>> = None;
             for e in entries {
                 let (is_mi, rest) = if let Some(r) = e.strip_prefix_ignore_ascii_case(b"RSALLOC_") {
                     (false, r)
@@ -661,6 +785,10 @@ mod env {
                 } else {
                     continue;
                 };
+                if !is_mi && let Some(v) = match_name(rest, PROFILE_NAME.as_bytes()) {
+                    profile = profile.or(Some(v));
+                    continue;
+                }
                 let table = if is_mi { &mut mi } else { &mut rs };
                 if let Some((i, v)) = (0..OPTION_COUNT)
                     .find_map(|i| Some((i, match_name(rest, OPTION_NAMES[i].as_bytes())?)))
@@ -691,6 +819,11 @@ mod env {
                 if let Some(v) = got.and_then(|len| val.get(..len)) {
                     apply(i, v);
                 }
+            }
+            // Read `show_errors` and `verbose` first so they govern the
+            // warning for an invalid profile.
+            if let Some(v) = copy_value(profile, &mut val).and_then(|len| val.get(..len)) {
+                apply_profile(v);
             }
         });
     }
@@ -744,6 +877,12 @@ mod env {
             if let Some(v) = got.and_then(|len| val.get(..len)) {
                 apply(i, v);
             }
+        }
+        // Read `show_errors` and `verbose` first so they govern the
+        // warning for an invalid profile.
+        let n = build_key(&mut key, b"RSALLOC_", PROFILE_NAME.as_bytes());
+        if let Some(v) = lookup(&key[..n], &mut val).and_then(|len| val.get(..len)) {
+            apply_profile(v);
         }
     }
 
@@ -998,7 +1137,7 @@ pub fn option_get(option: usize) -> i64 {
     }
     ensure_init();
     let v = VALUES[option].load(Ordering::Acquire);
-    if v == i64::MIN { DEFAULTS[option] } else { v }
+    if v == i64::MIN { default_of(option) } else { v }
 }
 
 /// `mi_option_set`.
@@ -1080,12 +1219,14 @@ pub(crate) fn set_default_raw(option: usize, value: i64) {
     }
     if option < OPTION_COUNT {
         ensure_init();
-        let _ = VALUES[option].compare_exchange(
-            DEFAULTS[option],
-            value,
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        );
+        // An unset slot holds its default, or for `purge_delay` the sentinel
+        // that stands for the profile's.
+        let unset = if option == PURGE_DELAY {
+            i64::MIN
+        } else {
+            DEFAULTS[option]
+        };
+        let _ = VALUES[option].compare_exchange(unset, value, Ordering::AcqRel, Ordering::Acquire);
     }
 }
 

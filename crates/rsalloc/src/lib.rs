@@ -7,6 +7,13 @@
 //! static ALLOC: rsalloc::RsAlloc = rsalloc::RsAlloc;
 //! ```
 //!
+//! The program's `#[global_allocator]` selects when to return freed memory
+//! to the OS. On Unix and Windows, [`RsAlloc`] defaults to `balanced`,
+//! which can return memory between collections after a short delay.
+//! [`RsAlloc::throughput`] uses upstream mimalloc's defaults, with a longer
+//! delay and checks at collection. `RSALLOC_PROFILE` overrides the
+//! program's choice.
+//!
 //! [`Heap`] is a first-class heap. With the `allocator-api` feature (Rust
 //! 1.100 and later) both it and [`RsAlloc`] implement
 //! [`core::alloc::Allocator`], so `Vec::new_in(&heap)` and
@@ -19,6 +26,7 @@
 #![deny(missing_docs)]
 
 use core::alloc::{GlobalAlloc, Layout};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 use rsalloc_core::api::LiveBlock;
 
@@ -36,8 +44,79 @@ mod allocator;
 /// It holds no state: every `RsAlloc` is the same allocator, so copying
 /// one, or making another, gives a handle that frees what any other
 /// allocated.
+///
+/// The default profile is `balanced`. A [`Throughput`] global allocator
+/// selects `throughput`. `RSALLOC_PROFILE` overrides either choice.
+///
+/// On Unix and Windows, the default delay before returning freed memory
+/// to the OS is 100 ms (400 ms for the larger ranges the allocator
+/// reserves). Reusing memory during that time can avoid a system call.
+///
+/// To reduce resident memory in multithreaded programs, `balanced` can
+/// skip the delay when a thread gets its first page of a given size,
+/// releases its last page of that size or exits with unused pages.
+/// Freed memory can stay resident while the program makes no allocator
+/// calls. Use [`collect`] before going idle.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct RsAlloc;
+
+impl RsAlloc {
+    /// The handle of the `balanced` profile: `RsAlloc` itself.
+    pub const fn balanced() -> RsAlloc {
+        RsAlloc
+    }
+
+    /// The handle of the `throughput` profile, for the program's
+    /// `#[global_allocator]`:
+    ///
+    /// ```ignore
+    /// #[global_allocator]
+    /// static ALLOC: rsalloc::Throughput = rsalloc::RsAlloc::throughput();
+    /// ```
+    pub const fn throughput() -> Throughput {
+        Throughput
+    }
+}
+
+/// Zero-sized global allocator handle for `throughput`, upstream mimalloc
+/// v3.7.2's defaults.
+///
+/// On Unix and Windows, the default delay before returning freed memory
+/// to the OS is 1000 ms (4000 ms for the larger ranges the allocator
+/// reserves). The allocator checks for memory due for release only at
+/// collection. Reusing memory before then can avoid a system call, but
+/// multithreaded programs may retain more memory. When allocations stop,
+/// freed memory may stay resident until you call [`collect`].
+///
+/// The first allocation through this handle requests `throughput` for the
+/// process. As `#[global_allocator]`, it does so on the first global
+/// allocation. `RSALLOC_PROFILE` overrides that choice.
+/// `RSALLOC_PURGE_DELAY` or [`set_purge_delay`] overrides either profile's
+/// delay. [`RsAlloc`] shares this allocator, can free its blocks and
+/// supports collections through the `allocator-api` feature.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Throughput;
+
+/// Whether a [`Throughput`] handle has selected its profile.
+///
+/// `Relaxed`: the flag only spares a second call of an idempotent store. A
+/// thread that reads it late selects the same profile again.
+static THROUGHPUT_SELECTED: AtomicBool = AtomicBool::new(false);
+
+/// Select `throughput` before the handle's first allocation can read options.
+#[inline(always)]
+fn select_throughput() {
+    if !THROUGHPUT_SELECTED.load(Ordering::Relaxed) {
+        select_throughput_slow();
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn select_throughput_slow() {
+    rsalloc_core::api::set_profile(rsalloc_core::api::Profile::Throughput);
+    THROUGHPUT_SELECTED.store(true, Ordering::Relaxed);
+}
 
 /// One machine word: every block the allocator hands out is aligned this far.
 const WORD: usize = core::mem::size_of::<usize>();
@@ -57,42 +136,52 @@ const NATURAL_ALIGN: usize = 2 * WORD;
 
 /// Try to return unused memory to the OS (`mi_collect`).
 ///
-/// Threads collect periodically as they allocate. No background purge
-/// runs, so freed memory can stay resident when a process goes idle.
-/// A server can call `collect(false)` on a timer or `collect(true)` when
-/// it goes idle.
+/// Both modes free unused pages in the calling thread's default heap,
+/// even those it just set aside for reuse. Other threads keep their pages.
 ///
-/// Both calls free unused pages in the calling thread's default heap,
-/// including pages it kept for reuse. Other threads keep their pages.
+/// With a positive purge delay, either mode can also return memory freed
+/// by any thread to the OS. The allocator may return several pages
+/// together as soon as the first is due for release.
 ///
-/// Either call can also return memory freed by any thread to the OS.
-/// `collect(false)` may return only some of the memory due for release.
-/// `collect(true)` tries to return all pending memory, even before the
-/// [purge delay](set_purge_delay) expires. Both skip this step if the
-/// delay is zero or negative, or if another thread is already purging.
+/// - `collect(false)` limits how many groups of pages it returns, so
+///   some pages already due for release may wait for a later call.
+/// - `collect(true)` tries to return all pages waiting for release, even
+///   before the delay expires.
+///
+/// Both skip pages the program has since reused. If another thread is
+/// already returning memory to the OS, this call may skip that step.
+///
+/// Both profiles collect periodically as threads allocate. Between
+/// collections, `balanced` also checks for memory due for release when
+/// freeing pages and periodically during allocation. [`Throughput`] checks
+/// only at collection. Neither runs a background thread. A server can
+/// call `collect(false)` on a timer or `collect(true)` before going idle.
 pub fn collect(force: bool) {
     rsalloc_core::api::collect(force);
 }
 
-/// Set the process-wide delay (`purge_delay`) in milliseconds before the
-/// allocator tries to return freed memory to the OS.
+/// Set how long the allocator waits before returning freed memory to the
+/// OS (`purge_delay`, in milliseconds). This affects the whole process.
 ///
-/// The usual default on Unix and Windows is 1000 ms. For memory the
-/// allocator reserves in larger ranges, the wait is four times the base
-/// delay by default. With `std`, you can also set `RSALLOC_PURGE_DELAY` in
-/// the environment. This setting has no effect on wasm or bare metal.
+/// On Unix and Windows, the usual defaults are 100 ms in `balanced` and
+/// 1000 ms in [`Throughput`]. By default, the larger ranges the allocator
+/// reserves wait four times as long. With `std`, you can also set
+/// `RSALLOC_PURGE_DELAY` in the environment. On bare metal with a fixed
+/// memory pool, this call has no effect. See the [options table] for
+/// platform defaults and settings.
 ///
-/// - A positive value schedules freed memory for collection. Large blocks
-///   can still go back to the OS immediately.
-/// - Zero asks the OS to reclaim memory as pages become free. This can
-///   reduce resident memory at the cost of more system calls and page
-///   faults when the program reuses the memory.
-/// - A negative value disables purging. Blocks mapped directly from the
-///   OS still go back on free.
+/// - A positive delay allows time for reuse. The allocator may return
+///   large blocks sooner, and `balanced` can skip the delay for some pages.
+/// - Zero requests a purge as soon as a page is released. This can reduce
+///   resident memory but cost extra system calls and page faults on reuse.
+/// - A negative value disables purging, except that `i64::MIN` restores
+///   the profile default. Memory obtained directly from the OS still goes
+///   back when freed.
 ///
-/// Set the delay before freeing memory. If the effective delay drops to
-/// zero or below, even `collect(true)` skips pending purges until the
-/// delay is positive again. See the [options table] for details.
+/// Set the delay before freeing memory. Changing it to zero or below
+/// does not flush pending purges. Even `collect(true)` skips them unless
+/// the delay is positive. At zero, `balanced` can still purge memory
+/// waiting for release just before reusing it.
 ///
 /// [options table]:
 ///   https://docs.rs/crate/rsalloc-core/latest/source/src/options.rs
@@ -284,5 +373,34 @@ unsafe impl GlobalAlloc for RsAlloc {
             layout.align(),
             new_size,
         )
+    }
+}
+
+// SAFETY: `Throughput` shares `RsAlloc`'s allocation and release paths.
+// Selecting the profile first changes purge timing and preserves the
+// size, alignment and lifetime guarantees for live blocks.
+unsafe impl GlobalAlloc for Throughput {
+    #[inline]
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        select_throughput();
+        alloc_tiered(layout, false)
+    }
+
+    #[inline]
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        // SAFETY: the caller's contract, forwarded.
+        unsafe { RsAlloc.dealloc(ptr, layout) }
+    }
+
+    #[inline]
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        select_throughput();
+        alloc_tiered(layout, true)
+    }
+
+    #[inline]
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        // SAFETY: the caller's contract, forwarded.
+        unsafe { RsAlloc.realloc(ptr, layout, new_size) }
     }
 }

@@ -241,7 +241,8 @@ struct FreshArea {
 
 /// `mi_arenas_page_alloc_from_slices` and `mi_arenas_page_alloc_from_os`.
 /// `allow_large`: the memory may be pinned (large OS pages), which cannot
-/// hold a guard page.
+/// hold a guard page. `purge_pending` requests a purge of eligible arena
+/// runs with pending slices on claim.
 fn alloc_fresh_area(
     theap: &Theap,
     slice_count: usize,
@@ -249,6 +250,7 @@ fn alloc_fresh_area(
     block_alignment: usize,
     os_align: bool,
     allow_large: bool,
+    purge_pending: bool,
 ) -> Option<FreshArea> {
     let subproc = theap.heap().subproc();
     // A heap of an exclusive arena allocates nowhere else.
@@ -280,6 +282,7 @@ fn alloc_fresh_area(
             alignment,
             align_offset,
             true,
+            purge_pending,
             allow_large,
             req_arena,
             0,
@@ -422,13 +425,15 @@ fn alloc_from_os(
 
 /// `mi_arenas_page_alloc_fresh`: a fresh page of `slice_count` slices for
 /// blocks of `block_size`, with the guard pages `guards`, registered and
-/// owned by `theap`, its free list not yet initialised.
+/// owned by `theap`, its free list not yet initialised. `purge_pending`:
+/// as [`alloc_fresh_area`].
 fn page_alloc_fresh(
     theap: &'static Theap,
     slice_count: usize,
     block_size: usize,
     block_alignment: usize,
     guards: PageGuards,
+    purge_pending: bool,
 ) -> Option<&'static Page> {
     let os_align = block_alignment > PAGE_MAX_OVERALLOC_ALIGN;
     let singleton = os_align || block_size > LARGE_MAX_OBJ_SIZE;
@@ -444,6 +449,7 @@ fn page_alloc_fresh(
         block_alignment,
         os_align,
         guards.end == 0, // large OS pages cannot be protected
+        purge_pending,
     )?;
     let alloc_size = size_of_slices(slice_count);
     let slice_start = area.start;
@@ -643,9 +649,17 @@ pub struct PageMemory {
     memid: MemId,
     /// The end guard page, where `memid.guard_end`.
     guard_end: *mut u8,
+    /// Request an immediate purge of eligible arena slices on release.
+    purge_at_once: bool,
 }
 
 impl PageMemory {
+    /// Set whether to request an immediate purge on release.
+    pub fn purge_at_once(mut self, at_once: bool) -> Self {
+        self.purge_at_once = at_once;
+        self
+    }
+
     /// The second half of `_mi_arenas_page_free_prim`: lift the end guard
     /// page, then give the memory back. Every reference to the page is dead
     /// from here on. Arena slices whose guard page the OS keeps protected
@@ -668,7 +682,7 @@ impl PageMemory {
                 return;
             }
         }
-        claim.release();
+        claim.release_ex(self.purge_at_once);
     }
 }
 
@@ -704,6 +718,7 @@ pub fn page_free_prim(page: &Page) -> PageMemory {
         size,
         memid,
         guard_end,
+        purge_at_once: false,
     }
 }
 
@@ -745,7 +760,19 @@ fn regular_alloc(
     if let Some(page) = try_find_abandoned(theap, block_size) {
         return Some(page);
     }
-    let page = page_alloc_fresh(theap, slice_count, block_size, 1, PageGuards::NONE)?;
+    // The first page in this theap's size-class queue may see only a few
+    // writes. `balanced` requests a purge so it need not inherit a full
+    // resident page. Growing queues are likely to fill new pages.
+    let purge_pending =
+        crate::options::purge_eagerly() && theap.queue_for_size(block_size).count() == 0;
+    let page = page_alloc_fresh(
+        theap,
+        slice_count,
+        block_size,
+        1,
+        PageGuards::NONE,
+        purge_pending,
+    )?;
     page_init(theap, page);
     Some(page)
 }
@@ -780,6 +807,7 @@ fn singleton_alloc(
         block_size,
         block_alignment,
         guards,
+        false,
     )
 }
 

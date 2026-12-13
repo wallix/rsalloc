@@ -139,14 +139,15 @@ pin supplies both the test programs and the renamed `v3_mi_*` oracle.
 | --- | --- | --- | --- |
 | `mi_version` | `lib.rs::version`, `ffi::mi_version` | same |  |
 | `mi_option_has_size_in_kib` | `options.rs::env::option_has_size_in_kib` | same |  |
+| `mi_option_descs` (the defaults) | `options.rs::DEFAULTS`, `default_of`, `Profile`, `set_profile`, `profile`; `rsalloc::RsAlloc::balanced`, `rsalloc::RsAlloc::throughput`, `rsalloc::Throughput` | kept | `throughput` uses upstream's defaults. On Unix and Windows, `balanced` is the default and purges sooner with a 100 ms `purge_delay` ([v3 divergences](#v3-divergences)) |
 | `_mi_options_init` | `process.rs::process_init`, `options.rs::guarded_init` | merged | env pass is lazy (ensure_init_slow); guarded_init + print called from process_init |
 | `mi_options_print` | `options.rs::options_print`, `ffi::mi_options_print` | same | no version/debug header lines |
 | `_mi_option_get_fast` | `options.rs::option_get` | merged | into options.rs::option_get |
 | `mi_option_get` | `options.rs::option_get`, `ffi::mi_option_get` | same | re-exported via capi::options |
 | `mi_option_get_clamp` | `options.rs::option_get_clamp`, `ffi::mi_option_get_clamp` | same |  |
 | `mi_option_get_size` | `options.rs::option_get_size`, `ffi::mi_option_get_size` | same |  |
-| `mi_option_set` | `options.rs::option_set`, `ffi::mi_option_set` | same | refuses destroy_on_exit (set_raw does not); `rsalloc::set_purge_delay` sets `purge_delay` |
-| `mi_option_set_default` | `options.rs::option_set_default`, `ffi::mi_option_set_default` | same | refuses destroy_on_exit |
+| `mi_option_set` | `options.rs::option_set`, `ffi::mi_option_set` | same | only the safe Rust setter refuses `destroy_on_exit`. The C setter passes it through `process::set_destroy_on_exit` to `set_raw`. `rsalloc::set_purge_delay` sets `purge_delay` |
+| `mi_option_set_default` | `options.rs::option_set_default`, `ffi::mi_option_set_default` | same | only the safe Rust setter refuses `destroy_on_exit`. For `purge_delay`, the setter tests the unset sentinel so an explicit default value is preserved |
 | `mi_option_is_enabled` | `options.rs::option_is_enabled`, `ffi::mi_option_is_enabled` | same |  |
 | `mi_option_set_enabled` | `ffi::mi_option_set_enabled` | ffi | ffi option_store helper |
 | `mi_option_set_enabled_default` | `ffi::mi_option_set_enabled_default` | ffi | ffi option_store helper |
@@ -486,17 +487,17 @@ pin supplies both the test programs and the renamed `v3_mi_*` oracle.
 | `mi_memid_create_arena` | `arena.rs::memid_create_arena` | same | `None` when an index does not fit `u32` |
 | `mi_arena_align_extra_slices` | `arena.rs::arena_align_extra_slices` | same |  |
 | `mi_arena_try_claim` | `arena.rs::Arena::try_claim` | same | returns the held `Run` |
-| `mi_arena_try_alloc_at` | `arena.rs::Arena::try_alloc_at` | same | returns a `Claim` |
+| `mi_arena_try_alloc_at` | `arena.rs::Arena::try_alloc_at` | same | returns a `Claim`. In `balanced`, `purge_pending` requests a purge of a fully committed, unpinned run with pending slices |
 | `mi_arena_try_alloc_visit` | — | merged | closure of `arenas_try_find_free` |
 | `mi_arenas_try_find_free` | `arena.rs::arenas_try_find_free` | same |  |
 | `_mi_arenas_try_alloc` | `arena.rs::arenas_try_alloc` | same | takes the `Subproc` |
 | `_mi_arena_os_alloc_aligned` | `arena.rs::arena_os_alloc_aligned` | same |  |
 | `_mi_arenas_alloc_aligned`, `_mi_arenas_alloc` | `arena.rs::arenas_alloc_aligned`, `arenas_alloc` | same | take the `Subproc`, not a heap |
-| `_mi_arenas_free` | `arena.rs::Claim::release`, `arenas_free` | kept | consumes the `Claim`; `arenas_free` takes raw parts |
+| `_mi_arenas_free` | `arena.rs::Claim::release`, `release_ex`, `arenas_free` | kept | consumes the `Claim`. `arenas_free` takes raw parts. `release_ex` can request an immediate purge. `balanced` checks for expired ranges on arena frees (`arenas_purge_expired`) |
 | `_mi_arenas_collect` | `arena.rs::arenas_collect` | same | takes the `Subproc` and `tseq`, not a `tld` |
 | `mi_arena_purge_delay` | `arena.rs::arena_purge_delay` | same | -1 where purging is no OS call (`!OS_PAGES`) |
 | `mi_arena_purge` | `arena.rs::Arena::purge` | same |  |
-| `mi_arena_schedule_purge` | `arena.rs::Arena::schedule_purge` | same |  |
+| `mi_arena_schedule_purge` | `arena.rs::Arena::schedule_purge` | same | `at_once` bypasses a positive delay for unpinned runs |
 | `mi_arena_try_purge_range`, `mi_arena_try_purge_visitor` | `arena.rs::Arena::try_purge_range` | merged | the visitor is a closure of `try_purge` |
 | `mi_arena_try_purge` | `arena.rs::Arena::try_purge` | same |  |
 | `mi_arenas_try_purge` | `arena.rs::arenas_try_purge`, `arenas_try_purge_at` | same | `_at` takes the time, for tests |
@@ -821,6 +822,45 @@ pin supplies both the test programs and the renamed `v3_mi_*` oracle.
 
 ### v3 divergences
 
+- On Unix and Windows, all entry points default to `balanced`
+  (`options.rs::Profile`), including the `mi_*` C ABI and `malloc` override.
+  With upstream's defaults, threads can inherit fully resident slices and
+  scheduled purges normally wait for collection. A multithreaded server
+  held two to three times its live memory and retained the excess when idle.
+  `balanced` returns memory sooner (`options.rs::purge_eagerly`).
+  - `options.rs::default_of` lowers `purge_delay` from 1000 ms to 100 ms.
+  - `_mi_arenas_free` checks for expired ranges on every arena release
+    (`MI_ARENA_PURGE_ON_FREE`, off upstream). About one in 16 calls to
+    `_mi_malloc_generic` also checks (`arena.rs::arenas_purge_expired`).
+  - For a fresh page in an empty size-class queue,
+    `arena_page.rs::regular_alloc` sets `purge_pending`.
+    `mi_arena_try_alloc_at` requests a purge of the claimed run if it
+    has pending slices, is fully committed and is unpinned.
+  - `_mi_page_free` requests an immediate purge for the last page in a
+    regular queue. `_mi_theap_abandon_owned_pages` requests one for each
+    page it finds empty. `PageMemory::purge_at_once` passes the request
+    through `Claim::release_ex` to `mi_arena_schedule_purge`'s `at_once`.
+
+  A zero `purge_delay` gave the lowest resident memory but cost 8 times
+  the CPU time in a loop freeing and allocating 80 MiB of small blocks
+  and twice as much for buffers of 200 KiB to 1.5 MiB. That cost rules it
+  out as the default. The allocator cannot rely on a background purger
+  under `LD_PRELOAD` or in `no_std`, and a `fork` would lose the thread.
+  Without allocator calls, pending ranges can stay resident. The C API
+  also exposes `mi_arenas_purge` to request a forced pass.
+
+  `throughput` uses upstream's option table (`options.rs::DEFAULTS`).
+  Select it with `rsalloc::Throughput` as the global allocator
+  (`RsAlloc::throughput()`) or with `options.rs::set_profile`.
+  `RSALLOC_PROFILE=throughput` overrides the program's choice.
+  `RSALLOC_PURGE_DELAY`, `MIMALLOC_PURGE_DELAY` and `mi_option_set`
+  override the profile's delay. The upstream tests (`rsalloc-upstream-tests`)
+  and differentials (`rsalloc-oracle`) select `throughput`.
+  Tests: `rsalloc-core/tests/profile.rs`,
+  `rsalloc/tests/profile_balanced.rs`, `rsalloc/tests/profile_throughput.rs`,
+  `arena/tests.rs` (`a_claim_purges_pending_slices_on_request`,
+  `a_release_purges_at_once_on_request`,
+  `a_release_purges_expired_ranges_in_the_balanced_profile`).
 - The C surface follows the v3.7.2 declarations in `rsalloc.h`.
   [Migration decisions](v3-migration.md#decisions) list removed symbols.
   `rsalloc::Heap` pins a thread-local view of a shared heap. Its

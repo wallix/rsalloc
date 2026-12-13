@@ -366,8 +366,9 @@ fn claims_of_one_many_and_chunk_crossing_counts() {
 /// what is committed and forgets a partial commit.
 #[test]
 fn commit_on_claim() {
-    // A zero delay would purge the slices at their release.
-    let _opts = purge_options(10, 10);
+    // No purge: a purged range is decommitted, and the claims below expect
+    // the slices committed.
+    let _opts = purge_options(-1, 1);
     let owner = TestSubproc::new();
     let (sp, a) = arena(&owner, 1, false, true);
     let c = arenas_alloc(sp, size_of_slices(3), true, false, Some(a), 0).expect("claim");
@@ -432,13 +433,101 @@ fn reused_slices_are_not_zero() {
     d.release();
 }
 
+/// Slices that wait for their purge are claimed as they are, or purged
+/// first when the claimer asks.
+#[test]
+fn a_claim_purges_pending_slices_on_request() {
+    let _opts = purge_options(3_600_000, 1);
+    let owner = TestSubproc::new();
+    let (sp, a) = arena(&owner, 1, false, true);
+    let claim = |purge_pending| {
+        arenas_try_alloc(
+            sp,
+            4,
+            ARENA_SLICE_SIZE,
+            0,
+            true,
+            purge_pending,
+            false,
+            Some(a),
+            0,
+        )
+        .expect("claim")
+    };
+    let c = claim(false);
+    let idx = slice_of(a, c.ptr());
+    c.release();
+    assert!(a.slices_purge.is_set_n(idx, 4));
+
+    let c = claim(false);
+    assert_eq!(slice_of(a, c.ptr()), idx);
+    assert!(a.slices_purge.is_set_n(idx, 4), "purged unasked");
+    c.release();
+
+    let c = claim(true);
+    assert_eq!(slice_of(a, c.ptr()), idx);
+    assert!(a.slices_purge.is_clear_n(idx, 4), "still waits for a purge");
+    assert!(
+        a.slices_committed.is_set_n(idx, 4),
+        "handed out uncommitted"
+    );
+    assert!(c.memid().initially_committed);
+    c.release();
+}
+
+/// A release can request an immediate purge despite a positive delay.
+#[test]
+fn a_release_purges_at_once_on_request() {
+    let _opts = purge_options(3_600_000, 1);
+    let owner = TestSubproc::new();
+    let (sp, a) = arena(&owner, 1, false, true);
+    let c = arenas_alloc(sp, size_of_slices(4), true, false, Some(a), 0).expect("claim");
+    let idx = slice_of(a, c.ptr());
+    c.release_ex(true);
+    assert!(a.slices_purge.is_clear_n(idx, 4), "scheduled, not purged");
+    assert_eq!(a.purge_expire.load(Ordering::Relaxed), 0);
+    assert!(a.slices_free.is_set_n(idx, 4));
+}
+
+/// Releasing other slices purges an expired range in `balanced`
+/// (`MI_ARENA_PURGE_ON_FREE`). In `throughput` it stays pending.
+#[test]
+fn a_release_purges_expired_ranges_in_the_balanced_profile() {
+    // An hour: the release that schedules the range cannot find it expired,
+    // however long the thread is descheduled inside it.
+    let _opts = purge_options(3_600_000, 1);
+    let owner = TestSubproc::new();
+    let (sp, a) = arena(&owner, 1, false, true);
+    let c = arenas_alloc(sp, size_of_slices(4), true, false, Some(a), 0).expect("claim");
+    let d = arenas_alloc(sp, size_of_slices(2), true, false, Some(a), 0).expect("claim");
+    let idx = slice_of(a, c.ptr());
+    c.release();
+    assert!(a.slices_purge.is_set_n(idx, 4));
+    // Move the expiries to the earliest time there is, and wait for a clock
+    // that starts at 0 (Miri's mock) to reach it.
+    let expire = 1;
+    assert!(a.purge_expire.swap(expire) > expire);
+    assert!(sp.purge_expire.swap(expire) > expire);
+    while clock_now() < expire {
+        std::thread::yield_now();
+    }
+    d.release();
+    if crate::options::purge_eagerly() {
+        assert!(a.slices_purge.is_clear_n(idx, 4), "not purged");
+    } else {
+        assert!(a.slices_purge.is_set_n(idx, 4), "not pending");
+    }
+}
+
 /// A release schedules a purge; a collect before the expiry leaves it, one
 /// at the expiry purges it and resets the expiries; a forced one purges
 /// whatever the expiry.
 #[test]
 fn a_release_is_purged_after_the_delay() {
-    let _opts = purge_options(10, 10);
-    assert_eq!(arena_purge_delay(), 100);
+    // An hour: no release finds the range expired, however long the thread
+    // is descheduled; the passes below give their own time.
+    let _opts = purge_options(360_000, 10);
+    assert_eq!(arena_purge_delay(), 3_600_000);
     let owner = TestSubproc::new();
     let (sp, a) = arena(&owner, 1, false, true);
     let c = arenas_alloc(sp, size_of_slices(4), true, false, Some(a), 0).expect("claim");
@@ -610,8 +699,8 @@ fn the_os_takes_what_arenas_do_not() {
     assert!(arenas_alloc(sp, 0, true, false, None, 0).is_none());
     assert!(arenas_alloc_aligned(sp, 64, 3, 0, true, false, None, 0).is_none());
     assert!(arenas_alloc(sp, usize::MAX - 4096, false, false, None, 0).is_none());
-    assert!(arenas_try_alloc(sp, 0, ARENA_SLICE_SIZE, 0, true, false, None, 0).is_none());
-    assert!(arenas_try_alloc(sp, 1, ARENA_SLICE_SIZE, 17, true, false, None, 0).is_none());
+    assert!(arenas_try_alloc(sp, 0, ARENA_SLICE_SIZE, 0, true, false, false, None, 0).is_none());
+    assert!(arenas_try_alloc(sp, 1, ARENA_SLICE_SIZE, 17, true, false, false, None, 0).is_none());
 }
 
 /// A plain request with no arena reserves one, sized for it.
@@ -634,7 +723,7 @@ fn aligned_slices_free_their_front_and_back() {
     let owner = TestSubproc::new();
     let (sp, a) = arena(&owner, 1, true, true);
     let align = 8 * ARENA_SLICE_SIZE;
-    let c = arenas_try_alloc(sp, 3, align, 0, true, false, Some(a), 0).expect("claim");
+    let c = arenas_try_alloc(sp, 3, align, 0, true, false, false, Some(a), 0).expect("claim");
     assert!(c.ptr().addr().is_multiple_of(align));
     let idx = slice_of(a, c.ptr());
     let info = a.info_slices();

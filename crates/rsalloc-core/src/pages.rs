@@ -203,6 +203,9 @@ pub fn theap_contains(theap: &Theap, p: *const u8) -> bool {
 /// `_mi_theap_abandon_owned_pages`: free or abandon every page of `theap`
 /// (its thread is done, or the theap is released).
 pub fn theap_abandon_owned_pages(theap: &Theap) {
+    // A departing theap cannot reuse these pages. `balanced` requests an
+    // immediate purge for each page found empty here.
+    let at_once = crate::options::purge_eagerly();
     for bin in 0..=BIN_FULL {
         let pq = theap.queue(bin);
         let mut page = pq.first();
@@ -210,7 +213,7 @@ pub fn theap_abandon_owned_pages(theap: &Theap) {
             page = p.next();
             p.free_collect(true);
             let mem = if p.all_free() {
-                Some(page_free(theap, p, pq))
+                Some(page_free(theap, p, pq).purge_at_once(at_once))
             } else {
                 page_abandon(theap, p)
             };
@@ -300,14 +303,20 @@ pub fn page_to_full(theap: &Theap, page: &'static Page, pq: &PageQueue) -> Optio
 
 /// `mi_page_free_direct` / `_mi_page_free`: unlink an unused page and
 /// hand out its memory, for the caller to release.
+///
+/// `balanced` requests an immediate purge for the last page in a regular
+/// size-class queue because the theap may never use that class again.
+/// While other pages remain, the queue may grow again and reuse the memory
+/// before the delay expires.
 pub fn page_free(theap: &Theap, page: &'static Page, pq: &PageQueue) -> PageMemory {
+    let last = !pq.is_special() && pq.count() == 1 && crate::options::purge_eagerly();
     page.set_has_interior_pointers(false);
     theap.queue_remove(pq, page);
     page.set_theap(core::ptr::null());
     page.free_collect(false);
     page.check_free_lists();
     page_free_stats(page);
-    arena_page::page_free_prim(page)
+    arena_page::page_free_prim(page).purge_at_once(last)
 }
 
 /// `_mi_page_retire`: an unused page stays a few cycles in its queue if it
@@ -661,6 +670,9 @@ fn generic_admin(arg: &'static Theap) -> Option<&'static Theap> {
     Some(theap)
 }
 
+/// Interval between `balanced` expiry checks on a theap's slow path.
+const GENERIC_PURGE_PERIOD: usize = 16;
+
 /// `_mi_malloc_generic`: a block of `size` bytes (aligned to
 /// `huge_alignment` if non-zero, zeroed if `zero`) when the direct page had
 /// none, with its page. `None` when out of memory (`ENOMEM` set).
@@ -672,6 +684,14 @@ pub fn malloc_generic(
     zero: bool,
     huge_alignment: usize,
 ) -> Option<(*mut u8, &'static Page)> {
+    // `balanced` checks for expired ranges between collections even when
+    // the thread only allocates. Upstream waits for collection.
+    if theap.is_initialized()
+        && theap.generic_count().is_multiple_of(GENERIC_PURGE_PERIOD)
+        && crate::options::purge_eagerly()
+    {
+        super::arena::arenas_purge_expired(theap.heap().subproc(), theap.tseq());
+    }
     if theap.is_initialized()
         && theap.generic_count_inc()
         && huge_alignment == 0

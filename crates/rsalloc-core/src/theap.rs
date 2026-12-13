@@ -1003,6 +1003,12 @@ impl Theap {
         self.page_count.get()
     }
 
+    /// `generic_count`.
+    #[inline]
+    pub fn generic_count(&self) -> usize {
+        self.generic_count.get()
+    }
+
     /// `generic_count`, incremented: true while under the admin threshold.
     #[inline]
     pub fn generic_count_inc(&self) -> bool {

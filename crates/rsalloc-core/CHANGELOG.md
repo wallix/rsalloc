@@ -7,11 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- On Unix and Windows, all entry points now default to `balanced` to reduce
+  resident memory in multithreaded programs. This includes the `mi_*` C ABI
+  and the `malloc` override. `purge_delay` drops from 1000 ms to 100 ms.
+  The allocator can now return freed memory to the OS between collections
+  as threads allocate or free pages. It can skip the delay for a thread's
+  first and last pages of a given size and for unused pages left when a
+  thread exits. Set `RSALLOC_PROFILE=throughput` or call
+  `api::set_profile(Profile::Throughput)` to restore upstream mimalloc's
+  defaults.
+- `mi_option_set_default(mi_option_purge_delay, ..)` preserves an explicit
+  delay from the environment or a setter even when it equals the default.
+  The allocator treats `i64::MIN` as unset.
+
 ### Added
 
-- `api::collect` (`mi_collect`) lets you ask the allocator to return
-  unused memory to the OS. Use `api::set_purge_delay` to adjust how long
-  freed memory waits for release.
+- `api::Profile`, `api::set_profile` and `api::profile` select and report
+  the `balanced` or `throughput` defaults and purge policy. `RSALLOC_PROFILE`
+  overrides `set_profile`. Each option's own variable overrides the profile.
+- `api::collect` (`mi_collect`) and `api::set_purge_delay`.
 
 ## [0.1.0]
 

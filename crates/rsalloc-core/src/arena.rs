@@ -931,13 +931,16 @@ impl Arena {
     }
 
     /// `mi_arena_try_alloc_at`: claim slices in this arena and bring them to
-    /// the commit state asked for.
+    /// the requested commit state. A caller expecting sparse writes can
+    /// request `purge_pending` to purge a fully committed, unpinned run
+    /// with pending slices before setting its commit state.
     fn try_alloc_at(
         &'static self,
         slice_count: usize,
         alignment: usize,
         align_offset: usize,
         commit: bool,
+        purge_pending: bool,
         tseq: usize,
     ) -> Option<Claim> {
         let run = self.try_claim(slice_count, alignment, align_offset, tseq)?;
@@ -948,6 +951,20 @@ impl Arena {
             return None;
         };
         memid.is_pinned = self.memid.is_pinned;
+
+        // We hold the slices, as `schedule_purge`'s caller does. A purger
+        // that clears their bits but finds them claimed leaves them resident.
+        // Set the commit state after purging. Skip partially committed runs
+        // because `purge` clears their commit bits and a recommit would
+        // count the committed slices twice.
+        if purge_pending
+            && !self.memid.is_pinned
+            && self.slices_purge.popcount_n(slice_index, slice_count) > 0
+            && self.slices_committed.is_set_n(slice_index, slice_count)
+        {
+            self.slices_purge.clear_n(slice_index, slice_count);
+            let _ = self.purge(&run); // the commit bits say what is left
+        }
 
         // Set the dirty bits. They are never cleared, so check first to
         // avoid writing to the shared bitmap.
@@ -1058,15 +1075,16 @@ impl Arena {
         needs_recommit
     }
 
-    /// `mi_arena_schedule_purge`: purge `run` now under a zero delay or when
-    /// it is large, else mark it and lower the expiries. The caller still
+    /// `mi_arena_schedule_purge` skips pinned runs and disabled purges.
+    /// A zero delay, a large run or `at_once` triggers an immediate purge.
+    /// Otherwise mark the run and lower the expiries. The caller still
     /// holds the slices.
-    fn schedule_purge(&self, run: &Run) {
+    fn schedule_purge(&self, run: &Run, at_once: bool) {
         let delay = arena_purge_delay();
         if self.memid.is_pinned || delay < 0 {
             return;
         }
-        if delay == 0 || size_of_slices(run.slice_count) >= ARENA_PURGE_IMMEDIATE_SIZE {
+        if delay == 0 || at_once || size_of_slices(run.slice_count) >= ARENA_PURGE_IMMEDIATE_SIZE {
             let _ = self.purge(run); // the commit bits say what is left
         } else {
             // First the purge bits, then lower the arena's expiry, and if we
@@ -1413,13 +1431,19 @@ impl Claim {
     /// `_mi_arenas_free`: give the memory back. Arena slices are scheduled
     /// for a purge and made available again; an OS mapping is released.
     pub fn release(self) {
+        self.release_ex(false);
+    }
+
+    /// Like [`Claim::release`], but `purge_at_once` bypasses a positive
+    /// delay for unpinned arena slices.
+    pub fn release_ex(self, purge_at_once: bool) {
         match self.backing {
             Backing::Os(r) => os_free(r, self.memid.os_committed()),
             Backing::Arena(run) => {
                 let arena = run.arena;
                 // Potentially decommit.
                 if !arena.memid.is_pinned {
-                    arena.schedule_purge(&run);
+                    arena.schedule_purge(&run, purge_at_once);
                 }
                 // And make the slices available to others again.
                 if !run.unclaim() {
@@ -1428,10 +1452,14 @@ impl Claim {
                         "trying to free an already freed arena block\n",
                     );
                 }
+                // `balanced` checks for expired ranges on any thread's arena
+                // free so they need not wait for collection. Upstream leaves
+                // `MI_ARENA_PURGE_ON_FREE` off.
+                if crate::options::purge_eagerly() {
+                    arenas_purge_expired(arena.subproc, 0);
+                }
             }
         }
-        // Upstream purges expired ranges here only under
-        // `MI_ARENA_PURGE_ON_FREE`, which is off.
     }
 }
 
@@ -1519,12 +1547,20 @@ fn arenas_try_find_free(
     alignment: usize,
     align_offset: usize,
     commit: bool,
+    purge_pending: bool,
     allow_large: bool,
     req_arena: Option<&'static Arena>,
     tseq: usize,
 ) -> Option<Claim> {
     forall_suitable_arenas(subproc, req_arena, tseq, allow_large, |arena| {
-        arena.try_alloc_at(slice_count, alignment, align_offset, commit, tseq)
+        arena.try_alloc_at(
+            slice_count,
+            alignment,
+            align_offset,
+            commit,
+            purge_pending,
+            tseq,
+        )
     })
 }
 
@@ -1532,7 +1568,9 @@ fn arenas_try_find_free(
 /// `align_offset` is `alignment`-aligned, in the arenas a request for
 /// `req_arena` may use, reserving a fresh arena when none has room (and no
 /// specific arena was asked for). `alignment` is a power of two and
-/// `align_offset` a whole number of slices, else `None`.
+/// `align_offset` a whole number of slices, else `None`. `purge_pending`
+/// requests a purge on claim for fully committed, unpinned runs with
+/// pending slices.
 #[allow(
     clippy::too_many_arguments,
     clippy::fn_params_excessive_bools,
@@ -1544,6 +1582,7 @@ pub fn arenas_try_alloc(
     alignment: usize,
     align_offset: usize,
     commit: bool,
+    purge_pending: bool,
     allow_large: bool,
     req_arena: Option<&'static Arena>,
     tseq: usize,
@@ -1568,6 +1607,7 @@ pub fn arenas_try_alloc(
             alignment,
             align_offset,
             commit,
+            purge_pending,
             allow_large,
             req_arena,
             tseq,
@@ -1636,6 +1676,7 @@ pub fn arenas_alloc_aligned(
             alignment,
             0,
             commit,
+            false,
             allow_large,
             req_arena,
             tseq,
@@ -1819,6 +1860,16 @@ fn arenas_try_purge_at(subproc: &Subproc, force: bool, visit_all: bool, tseq: us
 /// over the arenas.
 pub fn arenas_collect(subproc: &Subproc, force_purge: bool, visit_all: bool, tseq: usize) {
     arenas_try_purge(subproc, force_purge, visit_all, tseq);
+}
+
+/// Try to purge expired ranges in `subproc`. Skip the clock read on the
+/// allocation slow path when no purge appears pending.
+pub fn arenas_purge_expired(subproc: &Subproc, tseq: usize) {
+    // Relaxed suffices for a hint. Missing a newly published expiry
+    // delays the check. `arenas_try_purge_at` reloads it with Acquire.
+    if subproc.purge_expire.load(Ordering::Relaxed) != 0 {
+        arenas_try_purge(subproc, false, false, tseq);
+    }
 }
 
 /// `mi_arenas_purge`: purge everything that can be, now.

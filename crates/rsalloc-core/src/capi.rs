@@ -96,9 +96,10 @@ pub mod stats {
 pub mod options {
     pub use crate::mimalloc::{options_print, options_print_out};
     pub use crate::options::{
-        DESTROY_ON_EXIT, DeferredFreeFun, ErrorFun, OutputFun, OutputTo, error_message, option_get,
-        option_get_clamp, option_get_size, option_is_enabled, option_set, option_set_default,
-        register_deferred_free, register_error, register_output, warning_message,
+        DESTROY_ON_EXIT, DeferredFreeFun, ErrorFun, OutputFun, OutputTo, Profile, error_message,
+        option_get, option_get_clamp, option_get_size, option_is_enabled, option_set,
+        option_set_default, profile, register_deferred_free, register_error, register_output,
+        set_profile, warning_message,
     };
 }
 

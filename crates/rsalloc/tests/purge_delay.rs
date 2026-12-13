@@ -1,6 +1,6 @@
-//! With a positive purge delay, the first batch of freed ranges stays
-//! resident until collection. With `set_purge_delay(0)`, the second
-//! batch is purged on free.
+//! With a long positive purge delay, freeing the first batch should
+//! reduce RSS by less than half the batch size. With `set_purge_delay(0)`,
+//! freeing the second batch should return at least half.
 //!
 //! This test runs in its own binary because it changes a process-wide
 //! option and concurrent tests can change the resident set.

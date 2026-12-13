@@ -41,9 +41,9 @@
      5  crates/rsalloc-core/src/visit.rs
     10  crates/rsalloc-core/src/visit/tests.rs
    611  crates/rsalloc-ffi/src/lib.rs
-     6  crates/rsalloc-oracle/src/lib.rs
+     7  crates/rsalloc-oracle/src/lib.rs
     73  crates/rsalloc-override/src/lib.rs
      3  crates/rsalloc-upstream-tests/src/lib.rs
     30  crates/rsalloc-wasm/src/lib.rs
     18  crates/rsalloc/src/allocator.rs
-     9  crates/rsalloc/src/lib.rs
+    16  crates/rsalloc/src/lib.rs

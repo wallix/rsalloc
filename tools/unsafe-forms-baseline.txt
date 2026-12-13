@@ -63,6 +63,6 @@
      8  block   crates/rsalloc/src/allocator.rs
      8  fn      crates/rsalloc/src/allocator.rs
      2  impl    crates/rsalloc/src/allocator.rs
-     3  block   crates/rsalloc/src/lib.rs
-     5  fn      crates/rsalloc/src/lib.rs
-     1  impl    crates/rsalloc/src/lib.rs
+     5  block   crates/rsalloc/src/lib.rs
+     9  fn      crates/rsalloc/src/lib.rs
+     2  impl    crates/rsalloc/src/lib.rs
