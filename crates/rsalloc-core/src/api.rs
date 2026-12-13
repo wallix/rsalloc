@@ -8,6 +8,18 @@ use crate::theap::{Theap, heap_theap_pin, theap_unpin_free};
 pub use crate::alloc::{malloc, realloc, realloc_live, zalloc};
 pub use crate::alloc_aligned::{malloc_aligned, realloc_aligned, zalloc_aligned};
 pub use crate::free::{LiveBlock, free, usable_size};
+pub use crate::mimalloc::collect;
+
+/// Set the base delay in milliseconds before returning freed memory to
+/// the OS (`mi_option_set(mi_option_purge_delay, millis)`).
+///
+/// With a positive delay, large blocks can still go back immediately.
+/// Zero requests a purge on free. A negative value disables purging.
+/// The allocator skips pinned memory. Even a forced collection skips
+/// pending purges while the effective delay is zero or negative.
+pub fn set_purge_delay(millis: i64) {
+    crate::options::option_set(crate::options::PURGE_DELAY, millis);
+}
 
 /// A heap of its own, used from the thread that made it, released when the
 /// handle drops.

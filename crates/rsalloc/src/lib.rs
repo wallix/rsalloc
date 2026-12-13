@@ -55,6 +55,51 @@ const WORD: usize = core::mem::size_of::<usize>();
 /// every realloc.
 const NATURAL_ALIGN: usize = 2 * WORD;
 
+/// Try to return unused memory to the OS (`mi_collect`).
+///
+/// Threads collect periodically as they allocate. No background purge
+/// runs, so freed memory can stay resident when a process goes idle.
+/// A server can call `collect(false)` on a timer or `collect(true)` when
+/// it goes idle.
+///
+/// Both calls free unused pages in the calling thread's default heap,
+/// including pages it kept for reuse. Other threads keep their pages.
+///
+/// Either call can also return memory freed by any thread to the OS.
+/// `collect(false)` may return only some of the memory due for release.
+/// `collect(true)` tries to return all pending memory, even before the
+/// [purge delay](set_purge_delay) expires. Both skip this step if the
+/// delay is zero or negative, or if another thread is already purging.
+pub fn collect(force: bool) {
+    rsalloc_core::api::collect(force);
+}
+
+/// Set the process-wide delay (`purge_delay`) in milliseconds before the
+/// allocator tries to return freed memory to the OS.
+///
+/// The usual default on Unix and Windows is 1000 ms. For memory the
+/// allocator reserves in larger ranges, the wait is four times the base
+/// delay by default. With `std`, you can also set `RSALLOC_PURGE_DELAY` in
+/// the environment. This setting has no effect on wasm or bare metal.
+///
+/// - A positive value schedules freed memory for collection. Large blocks
+///   can still go back to the OS immediately.
+/// - Zero asks the OS to reclaim memory as pages become free. This can
+///   reduce resident memory at the cost of more system calls and page
+///   faults when the program reuses the memory.
+/// - A negative value disables purging. Blocks mapped directly from the
+///   OS still go back on free.
+///
+/// Set the delay before freeing memory. If the effective delay drops to
+/// zero or below, even `collect(true)` skips pending purges until the
+/// delay is positive again. See the [options table] for details.
+///
+/// [options table]:
+///   https://docs.rs/crate/rsalloc-core/latest/source/src/options.rs
+pub fn set_purge_delay(millis: i64) {
+    rsalloc_core::api::set_purge_delay(millis);
+}
+
 /// A first-class heap: `Drop` runs `mi_heap_delete` semantics
 /// (blocks migrate to the main heap and stay valid) unless built
 /// with [`Heap::new_destroyable`], where `Drop` releases every block at once.

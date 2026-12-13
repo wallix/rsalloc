@@ -145,7 +145,7 @@ pin supplies both the test programs and the renamed `v3_mi_*` oracle.
 | `mi_option_get` | `options.rs::option_get`, `ffi::mi_option_get` | same | re-exported via capi::options |
 | `mi_option_get_clamp` | `options.rs::option_get_clamp`, `ffi::mi_option_get_clamp` | same |  |
 | `mi_option_get_size` | `options.rs::option_get_size`, `ffi::mi_option_get_size` | same |  |
-| `mi_option_set` | `options.rs::option_set`, `ffi::mi_option_set` | same | refuses destroy_on_exit (set_raw does not) |
+| `mi_option_set` | `options.rs::option_set`, `ffi::mi_option_set` | same | refuses destroy_on_exit (set_raw does not); `rsalloc::set_purge_delay` sets `purge_delay` |
 | `mi_option_set_default` | `options.rs::option_set_default`, `ffi::mi_option_set_default` | same | refuses destroy_on_exit |
 | `mi_option_is_enabled` | `options.rs::option_is_enabled`, `ffi::mi_option_is_enabled` | same |  |
 | `mi_option_set_enabled` | `ffi::mi_option_set_enabled` | ffi | ffi option_store helper |
@@ -724,7 +724,7 @@ pin supplies both the test programs and the renamed `v3_mi_*` oracle.
 | `mi_heap_free_theaps`, `mi_heap_free` | `theap.rs::Heap::mark_deleted`, `detach_last`; `heap.rs::heap_free` | merged |  |
 | `mi_thread_heap_release` | `heap.rs::HeapHandle::release` | same |  |
 | `mi_heap_can_delete`, `mi_heap_check_released` | `visit.rs::refuse_in_callback`, `theap.rs::heap_is_released` | kept | teardown is refused inside visitors and deferred callbacks |
-| `mi_collect` | `mimalloc.rs::collect` | same |  |
+| `mi_collect` | `mimalloc.rs::collect`, `rsalloc::collect` | same |  |
 | `mi_heap_area_t`, `_mi_heap_area_init` | `visit.rs::HeapArea`, `heap_area_init` | same | `#[repr(C)]`, v3's layout (no `heap_tag`) |
 | `mi_heap_visit_blocks`, `_mi_heap_visit_blocks`, `mi_heap_visit_blocks_locked`, `mi_heap_visit_arena`, `mi_heap_visit_page_at`, `mi_heap_visit_page`, `mi_heap_visit_owned_os_blocks` | `visit.rs::heap_visit_blocks`, `heap_visit_blocks_all`, `heap_visit`, `heap_visit_arena`, `visit_arena_slice`, `visit_page`; `HeapHandle::visit_blocks`, `visit_blocks_all`, `Heap::visit_blocks` | kept | the safe form skips the pages other threads own (the `unsafe` `_all` form is upstream's contract); an abandoned page is claimed while it is visited, one another thread owns is skipped; no heap lock: a thread's release, delete or `thread_done` is refused (`EINVAL`) while it visits; the heap's metadata blocks in the main heap are visited |
 | `mi_heap_visit_abandoned_blocks` | `visit.rs::heap_visit_abandoned_blocks`, `HeapHandle::visit_abandoned_blocks` | kept | walks the heap's page map, so full abandoned pages and singletons are visited too (upstream walks the abandoned maps) |
