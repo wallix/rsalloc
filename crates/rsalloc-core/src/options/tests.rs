@@ -12,6 +12,9 @@ impl Out for Capture {
 /// with its unit, then the build configuration.
 #[test]
 fn options_print_in_upstream_format() {
+    // Other tests can change an option between printing it and
+    // reading it again for the expected line.
+    let _lock = test_lock();
     let mut c = Capture(std::vec::Vec::new());
     options_print_to(&mut c);
     let v = crate::version();
