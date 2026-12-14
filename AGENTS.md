@@ -85,7 +85,7 @@ run `task gates` before handing a change off.
 | `nightly` | TSAN stress, the differential soak, `main-override.cpp`. |
 | `kani` | The Kani proofs; needs the image's `proofs` stage (`--target proofs`). |
 | `bench:*` | The benchmark entry points. |
-| `sbom`, `publish` | What `.github/workflows/release.yml` runs on a `vX.Y.Z` tag: the SBOMs, and the crates.io publish. |
+| `sbom`, `publish` | On pushes to `release`, release.yml gates the candidate, advances `main`, tags it, publishes both crates and generates their SBOMs. |
 
 Add a check as a task, then name it in a workflow matrix. A version pinned in
 two places (`rust-toolchain.toml` and the Dockerfile, the nightly date, the

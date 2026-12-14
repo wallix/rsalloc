@@ -3,8 +3,7 @@ name: CI
 # Every check is a task of Taskfile.yml, run in the pinned image of
 # .devcontainer/Dockerfile; quality.yml holds the pull-request list. This
 # workflow adds the triggers and the two gates too slow for a pull request.
-# A release tag does not match: release.yml gates it on the same quality.yml
-# and runs the Kani proofs.
+# release.yml gates pushes to `release` with quality.yml and proofs.yml.
 on:
   push:
     branches: [main]
