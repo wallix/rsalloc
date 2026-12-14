@@ -597,9 +597,11 @@ tasks:
     desc: 'The PR fuzz gate: alloc_ops and xthread build and survive SECONDS (default 60) each'
     vars:
       SECONDS: '{{ SECONDS | default("60", true) }}'
+    # libFuzzer reads both corpora and writes only to the first.
+    # Put the scratch corpus first to leave fuzz/corpus untouched.
     cmds:
       - for: [alloc_ops, xthread]
-        cmd: cargo +{{ NIGHTLY }} fuzz run {{ ITEM }} -- -max_total_time={{ SECONDS }}
+        cmd: rm -rf fuzz/target/smoke-corpus/{{ ITEM }} && mkdir -p fuzz/target/smoke-corpus/{{ ITEM }} && cargo +{{ NIGHTLY }} fuzz run {{ ITEM }} fuzz/target/smoke-corpus/{{ ITEM }} fuzz/corpus/{{ ITEM }} -- -max_total_time={{ SECONDS }}
 
   # `corruption` aims at the free-list link check, which only `secure`
   # compiles in.
