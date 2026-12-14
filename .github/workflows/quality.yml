@@ -25,7 +25,7 @@ env:
   TASK_VERSION: v4.16.1
 
 # Actions are SHA-pinned: a moved tag must not change what CI runs.
-# checkout 11d5960a = v4.2.2 · cache 0057852b = v4. Bump deliberately.
+# checkout 3d3c42e5 = v7.0.1 · cache 55cc8345 = v6.1.0. Bump deliberately.
 jobs:
   linux:
     name: ${{ matrix.name }}
@@ -85,7 +85,7 @@ jobs:
             tasks: miri:rss-churn
             timeout: 360
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/task
         with:
           tasks: ${{ matrix.tasks }}
@@ -106,7 +106,7 @@ jobs:
             archive: task-macos-aarch64.tar.gz
             sha256: 96f5ed2be8a27829aff9c1fde4bd2f0dd3194b9141311ac6b48440174b235b4a
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # With no argument, rustup installs what rust-toolchain.toml names.
       - name: Install the pinned toolchain

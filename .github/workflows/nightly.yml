@@ -13,7 +13,7 @@ on:
 permissions:
   contents: read
 
-# Actions are SHA-pinned like ci.yml: checkout 11d5960a = v4.2.2.
+# Actions are SHA-pinned like ci.yml: checkout 3d3c42e5 = v7.0.1.
 jobs:
   nightly:
     name: ${{ matrix.task }}
@@ -34,7 +34,7 @@ jobs:
           - task: nightly:override-cpp
             timeout: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/task
         with:
           tasks: ${{ matrix.task }}
