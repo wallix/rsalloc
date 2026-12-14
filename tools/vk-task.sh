@@ -20,6 +20,8 @@
 # The command runs as root, over files the share shows owned by the host
 # user: git's `safe.directory` is lifted, or cargo-deny's advisory-db
 # checkout under CARGO_HOME is refused as of dubious ownership.
+# Keep cargo-audit's advisory database in the guest's /tmp. It cannot
+# fetch updates to a checkout on the share even with safe.directory set.
 set -euo pipefail
 
 if [ $# -lt 2 ]; then
@@ -38,6 +40,10 @@ if [ "$target" = dev-ia32 ]; then
     files+=(-f "$root/tools/vk-ia32.Dockerfile")
     kernel=(--kernel image)
 fi
+
+mkdir -p "$root/target/.cargo-home"
+printf '[database]\npath = "/tmp/advisory-db"\nfetch = true\nstale = false\n' \
+    >"$root/target/.cargo-home/audit.toml"
 
 vols=()
 case "$common" in
