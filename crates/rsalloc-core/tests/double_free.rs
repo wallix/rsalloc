@@ -186,12 +186,13 @@ fn local_free_cycle_aborts_a_forced_collect() {
     let exe = std::env::current_exe().expect("current_exe");
     let mut child = std::process::Command::new(exe)
         .env(LOCAL_CYCLE_MARKER, "1")
+        .env("MIMALLOC_SHOW_ERRORS", "1")
         .args([
             "--exact",
             "local_free_cycle_aborts_a_forced_collect",
             "--nocapture",
         ])
-        .stderr(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
         .spawn()
         .expect("spawn child");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
@@ -206,6 +207,14 @@ fn local_free_cycle_aborts_a_forced_collect() {
         }
         std::thread::sleep(std::time::Duration::from_millis(20));
     };
+    let mut stderr = String::new();
+    std::io::Read::read_to_string(&mut child.stderr.take().expect("stderr"), &mut stderr)
+        .expect("read the child's stderr");
+    // The bound's own report, not any abort.
+    assert!(
+        stderr.contains("corrupted local-free list"),
+        "the forced collect did not report the cycle:\n{stderr}"
+    );
     assert_eq!(
         status.signal(),
         Some(SIGABRT),

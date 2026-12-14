@@ -1562,7 +1562,7 @@ impl Page {
         let local = self.local_free.get();
         if force && !local.is_null() {
             let max_count = self.capacity();
-            let mut count = 0;
+            let mut count: usize = 0;
             let mut tail = None;
             let mut next = local;
             while let Some(b) = NonNull::new(next) {
