@@ -544,19 +544,28 @@ tasks:
   # nextest's: they run after. `rss_churn` and `stress_mt` run apart, a
   # few minutes each at their `cfg(miri)` sizes. CI runs them side by
   # side. CLI_ARGS go to both commands (`-- --features secure`).
+  # Incremental compilation is off: parallel Miri runners replay the same
+  # -C incremental path and can race during session cleanup ("failed to
+  # create dependency graph").
   miri:
     desc: 'Miri over rsalloc-core (mock prim backend), one process per test, without the two long tests (about 6 min on 48 CPUs)'
+    env:
+      CARGO_INCREMENTAL: "0"
     cmds:
       - cargo +{{ NIGHTLY }} miri nextest run -p rsalloc-core {{ CLI_ARGS }} -E 'not (binary(=rss_churn) | binary(=stress_mt))'
       - cargo +{{ NIGHTLY }} miri test -p rsalloc-core --doc {{ CLI_ARGS }}
 
   miri:rss-churn:
     desc: 'Miri: tests/rss_churn (about 4 min)'
+    env:
+      CARGO_INCREMENTAL: "0"
     cmds:
       - cargo +{{ NIGHTLY }} miri test -p rsalloc-core --test rss_churn
 
   miri:stress-mt:
     desc: 'Miri: tests/stress_mt (about 6 min)'
+    env:
+      CARGO_INCREMENTAL: "0"
     cmds:
       - cargo +{{ NIGHTLY }} miri test -p rsalloc-core --test stress_mt
 
@@ -564,6 +573,8 @@ tasks:
   # native-speed tests of the core's arithmetic.
   miri:api:
     desc: 'Miri: rsalloc, the Allocator conformance suite, with the leak check, one process per test (about 4 min on 48 CPUs)'
+    env:
+      CARGO_INCREMENTAL: "0"
     cmds:
       - cargo +{{ NIGHTLY }} miri nextest run -p rsalloc --features allocator-api --lib --test allocator_conformance --test api_miri {{ CLI_ARGS }}
 
