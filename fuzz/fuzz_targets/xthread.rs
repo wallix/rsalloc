@@ -1,11 +1,16 @@
-//! The CROSS-THREAD free path — the lock-free four-state
-//! protocol plus thread teardown (abandon → adopt). Each iteration spawns
-//! producer work on the main thread and frees a fuzzer-chosen split of the
-//! blocks on short-lived worker threads, so remote frees, delayed lists,
-//! thread exits with live blocks, and adoption by later allocations all get
-//! exercised under libFuzzer+ASan. Blocks carry a fill byte verified on the
-//! freeing thread — corruption across the handoff is caught, not just crashes.
+//! Fuzz lock-free cross-thread frees under libFuzzer and ASan.
+//! The main thread allocates each block. The input selects which thread
+//! checks its fill byte and frees it, exposing silent handoff corruption.
+//! Remote frees queue blocks on each page's `xthread_free` list for
+//! later collection by the owner.
+//!
+//! ASan retains state for every thread, so the pool lives for the
+//! process lifetime (#14). Workers only free blocks and have no theap
+//! to abandon on exit.
 #![no_main]
+
+use std::sync::OnceLock;
+use std::sync::mpsc;
 
 use libfuzzer_sys::fuzz_target;
 use rsalloc_core::tooling::alloc;
@@ -19,6 +24,43 @@ struct Handoff(Vec<(usize, usize, u8)>); // addr, usable, fill — Send by const
 // exactly the cross-thread free contract the allocator documents; nothing
 // else retains or touches them after the send.
 unsafe impl Send for Handoff {}
+
+/// A batch and the channel the worker signals after freeing it.
+type Job = (Handoff, mpsc::SyncSender<()>);
+
+/// Check each block's fill at its start, middle and end, then free it.
+fn verify_free(batch: Vec<(usize, usize, u8)>, what: &str) {
+    for (addr, usable, fill) in batch {
+        let p = core::ptr::with_exposed_provenance_mut::<u8>(addr);
+        // SAFETY: the batch uniquely owns this live block. The producer
+        // filled all `usable` bytes. The checks precede the sole free.
+        unsafe {
+            for off in [0, usable / 2, usable - 1] {
+                assert_eq!(*p.add(off), fill, "{what} corruption");
+            }
+            free::free(p);
+        }
+    }
+}
+
+/// Senders for the `MAX_THREADS - 1` workers spawned on the first iteration.
+fn workers() -> &'static [mpsc::Sender<Job>] {
+    static WORKERS: OnceLock<Vec<mpsc::Sender<Job>>> = OnceLock::new();
+    WORKERS.get_or_init(|| {
+        (1..MAX_THREADS)
+            .map(|_| {
+                let (tx, rx) = mpsc::channel::<Job>();
+                std::thread::spawn(move || {
+                    for (h, done) in rx {
+                        verify_free(h.0, "cross-thread");
+                        done.send(()).expect("producer gone");
+                    }
+                });
+                tx
+            })
+            .collect()
+    })
+}
 
 fuzz_target!(|data: &[u8]| {
     let mut it = data.iter().copied();
@@ -47,41 +89,17 @@ fuzz_target!(|data: &[u8]| {
         batches[dest].push((p.expose_provenance(), usable, fill));
     }
 
-    let mut local = batches.remove(0);
-    let handles: Vec<_> = batches
-        .into_iter()
-        .map(Handoff)
-        .map(|h| {
-            std::thread::spawn(move || {
-                for (addr, usable, fill) in h.0 {
-                    let p = core::ptr::with_exposed_provenance_mut::<u8>(addr);
-                    // SAFETY: uniquely-owned live block received from the
-                    // producer; verified then freed exactly once, remotely.
-                    unsafe {
-                        for off in [0, usable / 2, usable - 1] {
-                            assert_eq!(*p.add(off), fill, "cross-thread corruption");
-                        }
-                        free::free(p);
-                    }
-                }
-                // The thread exits here: teardown abandons its heap; a later
-                // iteration's allocations adopt the abandoned pages.
-            })
-        })
-        .collect();
+    let local = batches.remove(0);
+    let (done_tx, done_rx) = mpsc::sync_channel(MAX_THREADS);
+    for (w, batch) in workers().iter().zip(batches) {
+        w.send((Handoff(batch), done_tx.clone()))
+            .expect("worker gone");
+    }
+    drop(done_tx);
 
     // Interleave local frees with the remote ones.
-    for (addr, usable, fill) in local.drain(..) {
-        let p = core::ptr::with_exposed_provenance_mut::<u8>(addr);
-        // SAFETY: uniquely-owned live block, freed exactly once, locally.
-        unsafe {
-            for off in [0, usable / 2, usable - 1] {
-                assert_eq!(*p.add(off), fill, "local corruption");
-            }
-            free::free(p);
-        }
-    }
-    for h in handles {
-        h.join().expect("worker panicked");
-    }
+    verify_free(local, "local");
+    // The loop ends after each assigned worker replies and drops its sender.
+    // The libfuzzer-sys panic hook aborts the process if a worker panics.
+    for () in done_rx {}
 });
